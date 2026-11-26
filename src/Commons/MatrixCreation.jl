@@ -60,7 +60,7 @@ Allocate the persistent vectors used by the segregated solver: velocity,
 pressure, acceleration, their increments, and the RHS buffers `b1` and `b2`.
 """
 function initialize_vectors(matrices::Tuple, uh0, ph0)
-    Mat_Tuu, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
+    _, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
     Mat_ML, Mat_inv_ML, Mat_S,
     Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap = matrices
 
@@ -95,16 +95,31 @@ function initialize_matrices(u_adv, params, simcase)
 end
 
 
+"""
+    allocate_all_matrices_vectors(u_adv, params, simcase)
+
+Allocate the matrices and vectors of the segregated scheme.
+
+Building a sparsity pattern goes through (row, column, value) triplets for
+every entry of every cell matrix, the largest transient allocation of the
+setup. Matrices on the same pair of spaces have the same pattern, so only one
+matrix per pair is built from triplets, and the others are copies of it
+(values, pattern and assembly cache):
+
+- (U, V): Auu, and ML;
+- (P, V): Aup;
+- (U, Q): Apu, and Tpu;
+- (P, Q): App, and S.
+
+Tuu has no matrix of its own: it is assembled into ML's storage, and ML =
+Tuu + θ dt Auu is completed in place (see `update_all_matrices_vectors!`).
+Its slot in the returned tuple is `nothing`.
+"""
 function allocate_all_matrices_vectors(u_adv, params, simcase)
-    Tuu, Tpu, Auu, Aup, Apu, App, ML, S, rhs = segregated_equations(u_adv, params, simcase)
+    _, _, Auu, Aup, Apu, App, _, _, rhs = segregated_equations(u_adv, params, simcase)
 
     @unpack Utn1, Ptn1, tests = params
     V, Q = tests
-
-    Mat_Tuu = allocate_matrix(Tuu, rhs, Utn1, V)
-    record_memory!("allocate Tuu")
-    Mat_Tpu = allocate_matrix(Tpu, rhs, Utn1, Q)
-    record_memory!("allocate Tpu")
 
     Mat_Auu, Vec_Auu = allocate_matrix_and_vector(Auu, rhs, Utn1, V)
     record_memory!("allocate Auu")
@@ -115,25 +130,20 @@ function allocate_all_matrices_vectors(u_adv, params, simcase)
     Mat_App, Vec_App = allocate_matrix_and_vector(App, rhs, Ptn1, Q)
     record_memory!("allocate App")
 
-    Mat_ML = allocate_matrix(ML, rhs, Utn1, V)
-    record_memory!("allocate ML")
-    Mat_S  = allocate_matrix(S,  rhs, Ptn1, Q)
-    record_memory!("allocate S")
+    Mat_ML  = copy(Mat_Auu)
+    Mat_Tpu = copy(Mat_Apu)
+    Mat_S   = copy(Mat_App)
+    record_memory!("copy ML Tpu S")
 
     Mat_inv_ML = allocate_Mat_inv_ML(Mat_ML)
     Vec_Ap     = Vec_Apu + Vec_App
     Vec_Au     = Vec_Auu + Vec_Aup
 
-    return Mat_Tuu, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
+    return nothing, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
            Mat_ML, Mat_inv_ML, Mat_S,
            Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap
 end
 
-
-function allocate_matrix(a::Function, rhs::Function, U, V)
-    feop = AffineFEOperator(a, rhs, U, V)
-    return get_matrix(feop)
-end
 
 function allocate_matrix_and_vector(a::Function, rhs::Function, U, V)
     feop = AffineFEOperator(a, rhs, U, V)
@@ -149,7 +159,7 @@ contribution vectors in place, then refresh the lumped inverse `Mat_inv_ML`
 and the combined Vec_Au, Vec_Ap.
 """
 function update_all_matrices_vectors!(matrices::Tuple, u_adv, params, simcase)
-    Mat_Tuu, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
+    _, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
     Mat_ML, Mat_inv_ML, Mat_S,
     Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap = matrices
 
@@ -157,10 +167,9 @@ function update_all_matrices_vectors!(matrices::Tuple, u_adv, params, simcase)
     V, Q = tests
 
     @timeit TIMER "weak forms" begin
-        Tuu, Tpu, Auu, Aup, Apu, App, ML, S, _ = segregated_equations(u_adv, params, simcase)
+        Tuu, Tpu, Auu, Aup, Apu, App, _, S, _ = segregated_equations(u_adv, params, simcase)
     end
 
-    @timeit TIMER "Tuu" update_matrix!(Tuu, Mat_Tuu, Utn1, V)
     @timeit TIMER "Tpu" update_matrix!(Tpu, Mat_Tpu, Utn1, Q)
 
     @timeit TIMER "Auu" update_matrix_vector!(Auu, Mat_Auu, Vec_Auu, Utn1, V)
@@ -168,8 +177,20 @@ function update_all_matrices_vectors!(matrices::Tuple, u_adv, params, simcase)
     @timeit TIMER "Apu" update_matrix_vector!(Apu, Mat_Apu, Vec_Apu, Utn1, Q)
     @timeit TIMER "App" update_matrix_vector!(App, Mat_App, Vec_App, Ptn1, Q)
 
-    @timeit TIMER "ML" update_matrix!(ML, Mat_ML, Utn1, V)
     @timeit TIMER "S" update_matrix!(S,  Mat_S,  Ptn1, Q)
+
+    # ML(u,v) = Tuu(u,v) + θ dt Auu(u,v): assemble Tuu into ML's storage,
+    # then add θ dt Auu in place, instead of integrating Tuu and Auu a second
+    # time. Element by element this is the same Tuu + θ dt Auu as before, when
+    # Tuu had a matrix of its own.
+    @sunpack θ, dt = simcase
+    @timeit TIMER "ML" begin
+        @timeit TIMER "Tuu" update_matrix!(Tuu, Mat_ML, Utn1, V)
+        if !add_scaled!(Mat_ML, Mat_Auu, θ * dt)
+            ML = segregated_equations(u_adv, params, simcase)[7]
+            update_matrix!(ML, Mat_ML, Utn1, V)
+        end
+    end
 
     @timeit TIMER "lumped ML inverse" inv_lump_vel_mass!(Mat_inv_ML, Mat_ML)
 
@@ -191,6 +212,30 @@ function update_matrix_vector!(a::Function, A::AbstractMatrix, b::AbstractVector
     assembler = SparseMatrixAssembler(U, V)
     assemble_matrix_and_vector!(A, b, assembler, data)
 end
+
+
+"""
+    add_scaled!(C, B, β)
+
+Set `C = C + β B` in place when the two matrices have the same sparsity
+pattern on every part, as the copies made by `allocate_all_matrices_vectors`
+do. Returns `false`, leaving `C` untouched, otherwise. The decision is
+collective.
+"""
+function add_scaled!(C::PSparseMatrix, B::PSparseMatrix, β::Float64)
+    same = map(partition(C), partition(B)) do c, b
+        Int(same_pattern(c, b))
+    end
+    PartitionedArrays.getany(reduction(min, same; destination=:all)) == 1 || return false
+    map(partition(C), partition(B)) do c, b
+        @. c.nzval = c.nzval + β * b.nzval
+    end
+    return true
+end
+
+same_pattern(_, _) = false
+same_pattern(a::SparseMatrixCSC, b::SparseMatrixCSC) =
+    size(a) == size(b) && a.colptr == b.colptr && a.rowval == b.rowval
 
 
 function update_matrix!(a::Function, A::AbstractMatrix, U, V)

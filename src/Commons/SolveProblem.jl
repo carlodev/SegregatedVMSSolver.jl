@@ -29,7 +29,8 @@ export solve_case
 
 @inline function _unpack_matrices(matrices::Tuple)
     (
-        Tuu=matrices[1],
+        Tuu=matrices[1],   # nothing: Tuu is assembled into ML's storage
+
         Tpu=matrices[2],
         Auu=matrices[3],
         Aup=matrices[4],
