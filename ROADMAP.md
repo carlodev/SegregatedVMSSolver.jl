@@ -321,9 +321,9 @@ Commits: `af8710e` (item 1), `ea650fc` (item 2), `5c29169` (item 3), `3a1d256` (
 
 Verify each item at the level of its tag.
 
-### Phase 3: cleanup, in priority order
+### Phase 3: cleanup (done)
 
-Apply the items one at a time and check after each. Minor items can be grouped.
+Executed on 2026-11-26, one commit per item. `check.jl --level exact` passes on all 7 cases after items 1–3 (`2ff3c52`) and at the end of the phase (`83dcdb8`). The tests pass: 111 in the sequential suite, without the former `RestartTests` failures, and 59 in `test/UtilsTests`.
 
 1. **[!] Bug fixes, one commit each.**
    - [x] **`update_ũ_vector!` history order** (`09be2b0`).
@@ -335,48 +335,33 @@ Apply the items one at a time and check after each. Minor items can be grouped.
    - [x] **3D boundary tags of the Cartesian model builder** (`72a26b6`), found while committing Phases 0–2.
      - The 3D branch called `add_tag_from_tags!` on the distributed model, which has no such method (only face labelings do).
      - So 3D cases on a `CartesianMeshParams` mesh stopped with a MethodError. They now use the face labeling, as the 2D branch does.
-   - [x] **3D `is_tag` in [AddNewTags.jl](src/Commons/CreateProblem/AddNewTags.jl)** (`IS_TAG_COMMIT`).
+   - [x] **3D `is_tag` in [AddNewTags.jl](src/Commons/CreateProblem/AddNewTags.jl)** (`2c51842`).
      - It compared x where it should compare y, and |x|, |y|, |z| instead of the signed coordinates.
      - It now does what the 2D version does. No case uses it yet (only the 2D TaylorGreen adds a centre tag).
      - `AddNewTagsTests` now checks, in 2D and 3D, that the tag lands on the right vertex; the old code tagged no vertex in 3D.
-   - Pressure restart looks up 2D coordinates in a 3D tree ([Restart.jl](src/Commons/CreateProblem/Restart.jl)).
-   - The time-average window compares times for exact floating-point equality.
-   - The 3D "tangent" for friction is only tangent when the normal has no z component.
+   - [x] **Pressure restart** (`2c82f6b`): it looked up 3D points with their first two coordinates, so a restart from a 3D restart file stopped with a `DimensionMismatch`. It now uses the dimension of the restart tree, as the velocity does.
+   - [x] **Time-average window** (`d84866f`): it was found by exact float comparison, so a window bound off the time grid stopped the run at its first step. `time_window_steps` finds it with a tolerance; on-grid bounds give the same window as before.
+   - [x] **3D friction tangent** (`cdebcba`): `(-n₂, n₁, n₃)` is a tangent only when n₃ = 0. It is now `e_z × n / |e_z × n|`, computed as before when n₃ = 0 (extruded walls, so the airfoil export is bitwise unchanged).
 2. **[=] Minor batch:**
-   - Delete the debug VTK export of τm and τc that `segregated_equations` wrote for TaylorGreen at every matrix update ([StabilizedEquations.jl](src/Commons/Equations/StabilizedEquations.jl)). It is already commented out (`76230f1`); only the dead block remains.
-   - Make the VTU output interval a parameter; it is hard-coded to 100 steps.
-   - Clean up the dependencies:
-     - Revise, Test and Pkg are runtime dependencies;
-     - DataInterpolations, UnPack and FileIO are unused;
-     - relax the exact `=` compat pins.
-   - Fix the stale `RestartTests`.
-3. **[=] Replace the untyped containers.**
-   - Typed structs replace `params::Dict{Symbol,Any}` and the 15- and 10-element tuples: problem, matrices, vectors and exporter.
-   - Explicit accessors replace `@sunpack`. It searches fields by name at runtime and is ambiguous when two parts share a field name.
-4. **[=] Split `ExportUtility.jl`** (587 lines) into VTK output, surface export and diagnostics.
-5. **Rewrite the surface export** (needs the airfoil baseline). A `SurfaceExporter` is built once per tag:
-   - **Nodes:**
-     - take them from a scalar Lagrange space of the same order on the tagged boundary;
-     - Q2 mid-nodes are included, and global ids and owning ranks come for free;
-     - no coordinates are compared.
-   - **Evaluation:** store each node's (face, reference point), normal and tangent once, and evaluate each field once per step.
-   - **Output:** one HDF5 file per tag, holding `nodes`, `normals`, `gid`, `time`, `ph[node,t]`, `friction[node,t]` and `uh[c,node,t]`.
-   - **Transition:**
-     - a legacy mode reproduces today's CSV content, including the "first face" friction rule;
-     - a converter writes CSV from HDF5;
-     - validate against the old CSVs after sorting the rows.
-6. **Rewrite the airfoil post-processing** ([ReadAirfoilResults.jl](src/utils/ReadAirfoilResults.jl)):
-   - one reader returns a `SurfaceData` struct from either the new HDF5 file or the old CSV folders, so past runs stay usable;
-   - group the spanwise lines once, with a tolerance, replacing `find_z_aligned`, whose cost grows with the square of the number of nodes;
-   - classify top and bottom from the normals, keeping the cubic threshold as a legacy option;
-   - average over time in a single pass;
-   - write Cp, Cf, CL/CD and separation as plain functions on arrays.
-
-   Validate that they give the same numbers as the old functions on stored CSVs.
-7. **Exact checkpoint and restart.**
-   - Save each rank's vectors instead of interpolating from the nearest neighbour.
-   - Needed for long cluster runs with wall-time limits.
-8. **Move the post-processing into a package extension**, so the solver no longer loads FFTW, ScatteredInterpolation and Trapz.
+   - [x] The debug VTK export of τm and τc is deleted, and the VTU output interval is the parameter `ExportParameters(vtu_interval=100)` (`3558b0d`).
+   - [x] Dependencies (`0d78477`): Revise, Pkg and Test are no longer runtime dependencies (Test is the test target); DataInterpolations, UnPack and FileIO are removed; the exact `=` compat pins are caret bounds (the Manifest still pins every version).
+   - [x] The stale `RestartTests` are rewritten, with a 3D lookup test (`2c82f6b`).
+   - [x] The `.pvd` utility is rewritten as `create_pvd_file` (`7dda921`): it matches the solver's file names instead of assuming alternating entries, writes relative `/` paths, one collection per case.
+3. **[=] Typed containers** (`2ff3c52`): `FEProblem` replaces `params::Dict{Symbol,Any}`; `SegregatedMatrices` and `SegregatedVectors` replace the 15- and 10-element tuples; accessors (`time_params(simcase)`, `space_dim`, `fe_order`, ...) with property destructuring replace `@sunpack`.
+4. **[=] Split `ExportUtility.jl`** (`89adae8`) into `Export/VTKOutput.jl`, `Export/SurfaceExport*.jl` and `Export/Diagnostics.jl`.
+5. **Surface export rewritten** (`80520c6`): `SurfaceExporter`, one HDF5 file per tag (`nodes`, `normals`, `tangents`, `owner`, `time`, `ph[node,t]`, `friction[node,t]`, `uh[c,node,t]`).
+   - Nodes from a scalar Lagrangian space on the tagged faces: Q2 edge and face nodes included, global ids and owners from the space, no coordinate comparison.
+   - Each node is evaluated on one face of its owner, through a `CellPoint` built once; each field is evaluated once per step.
+   - `surface_format=:csv` keeps the former export (the benchmark uses it, against the existing baselines); `surface_dir` sets the folder of both.
+   - Validated on the 3D airfoil against the CSV export of the same run: on 1 part, the 762 nodes and all fields bitwise identical; on 4 parts, ph and uh identical, friction and normals identical except at 6 nodes on partition boundaries, where the CSV export took the face of the lowest rank.
+6. **Post-processing rewritten** (`13338bf`, [ReadAirfoilResults.jl](src/utils/ReadAirfoilResults.jl)): `SurfaceData` reads the HDF5 file or a former CSV folder; `spanwise_lines` groups the lines in one pass; time averages in one pass; Cp, Cf, CL/CD and separation are plain functions on arrays; `surface_to_csv` converts HDF5 to CSV.
+   - **Sides from the normals** (`airfoil_surface`): a node is on the upper side when its outward normal points to the upper side of the chord, `n ⋅ (sin α, cos α) > 0`; nodes whose normal is within ~6° of the chord go to the side of the chord line. The former cubic threshold is `method=:threshold`.
+   - **Validation** on the stored CSVs (`test/UtilsTests/Results2D`, `Results3D`): with `method=:threshold`, the same sides and node order, Cp and Cf bitwise identical, CL and CD within 2e-15 (summation order of the trapezoidal rule), the same separation points.
+   - With the normals, 6 nodes (2D) and 55 nodes (3D) change side: upper-surface nodes near the trailing edge, with normals pointing up (n_y ≈ 0.92–1.0), that the cubic threshold put on the lower side.
+7. **Exact checkpoint and restart** (`768720d`): `ExportParameters(checkpoint_interval, checkpoint_dir)` writes each part's local state (velocity, pressure, velocity history, time averages, SEM eddies and random state) at the step before a matrix update; `InitialParameters(checkpoint=dir)` continues from it. The HDF5 surface files are continued.
+   - `CheckpointTests`: TGV2D on 4 parts, 8 steps straight against 3 steps + checkpoint + restart: velocity, pressure and history own values bitwise identical (the ghost entries of the history, never read, may differ).
+   - The SEM part (eddies and random state) is not covered by a test.
+8. **FFTW in a package extension** (`13338bf`): only `compute_PSD` needs it, and it moves to `ext/SegregatedVMSSolverFFTWExt.jl` (`using FFTW` loads it). ScatteredInterpolation and Trapz are no longer used (nearest neighbours with NearestNeighbors, trapezoidal rule in three lines) and are removed.
 
 ### Phase 4: not scheduled yet
 
@@ -392,7 +377,7 @@ Apply the items one at a time and check after each. Minor items can be grouped.
   - **It forces a big jump:** it needs Gridap ≥ 0.20.8 (two breaking releases past 0.18.12), GridapGmsh 0.7.4 and GridapPETSc ≥ 0.5.7.
   - **Nothing this solver would use:** versions 0.4.8–0.4.17 bring polytopal meshes, patch assembly, Nedelec/RT and block-matrix fixes, redistribution and autodiff tags.
   - **Risks:**
-    - private APIs used by the export (`_prepare_fdata`, `_prepare_pdata`);
+    - private APIs used by the legacy CSV surface export (`_prepare_fdata`, `_prepare_pdata`); the HDF5 export uses public ones;
     - GridapPETSc internals (`_NREFS`, `gridap_petsc_gc`, fields of the numerical setup);
     - a new default quadrature on triangles and tetrahedra since Gridap 0.19.7. It does not affect the quad and hex meshes.
   - **When:** after Phase 3, as one isolated commit that passes `check.jl --level exact`.
