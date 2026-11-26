@@ -6,6 +6,9 @@ using GridapGmsh
 using Gridap.Arrays
 using Gridap.CellData
 
+using Gridap.Geometry: get_grid, get_grid_topology, get_face_labeling
+using MPI
+
 using Parameters
 using PartitionedArrays
 using CSV

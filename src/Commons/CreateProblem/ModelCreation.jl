@@ -10,9 +10,112 @@ end
 
 
 
+"""
+    create_model(parts, meshinfo::GmshMeshParams, D, rank_partition)
+
+Read a Gmsh mesh and distribute it over `parts`. The distributed model is the
+same as `GmshDiscreteModel(parts, filename)` of GridapGmsh (same METIS
+partition, same local cells, same local numbering), with two differences in
+memory:
+
+- the mesh is read and partitioned on the first part only, which builds the
+  local model of each part and sends it; with GridapGmsh every part reads the
+  whole mesh at the same time;
+- the local models are detached from the serial model. GridapGmsh's local
+  models are `DiscreteModelPortion`s, whose model and grid (a `GridPortion`)
+  keep references to the serial model, so every part keeps the whole mesh
+  for the whole run.
+"""
 function create_model(parts, meshinfo::GmshMeshParams, D, rank_partition)
-    model = GmshDiscreteModel(parts, meshinfo.filename)
+    model = distributed_gmsh_model(parts, meshinfo.filename)
+    # Free the serial model and the received buffers now, not at an
+    # arbitrary later garbage collection.
+    GC.gc()
     return model
+end
+
+# METIS partition of the cells, as GridapGmsh does.
+gmsh_partition(cell_graph, np) = np == 1 ? fill(Int32(1), size(cell_graph, 1)) :
+                                 GridapGmsh.Metis.partition(cell_graph, np)
+
+function distributed_gmsh_model(parts::MPIArray, filename)
+    comm = parts.comm
+    np = length(parts)
+    local_parts = map(parts) do part
+        if part == MAIN
+            smodel = GmshDiscreteModel(filename)
+            cell_graph = GridapDistributed.compute_cell_graph(smodel)
+            cell_to_part = gmsh_partition(cell_graph, np)
+            mine = nothing
+            for p in 1:np
+                local_part = local_gmsh_part(smodel, cell_graph, cell_to_part, p)
+                if p == part
+                    mine = local_part
+                else
+                    # MPI rank p-1 holds part p
+                    MPI.send(local_part, comm; dest=p - 1, tag=p)
+                end
+            end
+            mine
+        else
+            MPI.recv(comm; source=MAIN - 1, tag=part)
+        end
+    end
+    return distributed_model(parts, local_parts)
+end
+
+# Debug backend: all parts live in this process.
+function distributed_gmsh_model(parts, filename)
+    smodel = GmshDiscreteModel(filename)
+    cell_graph = GridapDistributed.compute_cell_graph(smodel)
+    cell_to_part = gmsh_partition(cell_graph, length(parts))
+    local_parts = map(part -> local_gmsh_part(smodel, cell_graph, cell_to_part, part), parts)
+    return distributed_model(parts, local_parts)
+end
+
+"""
+    local_gmsh_part(smodel, cell_graph, cell_to_part, part)
+
+Local cells of `part` (its own cells and one layer of neighbours) and its
+local model, computed as in GridapDistributed's
+`DiscreteModel(parts, model, cell_to_part, cell_graph)`, with the local model
+detached from the serial one: its grid is an `UnstructuredGrid` holding its
+own node coordinates instead of a `GridPortion` of the serial grid.
+"""
+function local_gmsh_part(smodel, cell_graph, cell_to_part, part)
+    ncells = num_cells(smodel)
+    cell_to_mask = fill(false, ncells)
+    icell_to_jcells_ptrs = cell_graph.colptr
+    icell_to_jcells_data = cell_graph.rowval
+    for icell in 1:ncells
+        if cell_to_part[icell] == part
+            cell_to_mask[icell] = true
+            for p in icell_to_jcells_ptrs[icell]:icell_to_jcells_ptrs[icell+1]-1
+                cell_to_mask[icell_to_jcells_data[p]] = true
+            end
+        end
+    end
+    lcell_to_cell = findall(cell_to_mask)
+    lcell_to_part = zeros(Int32, length(lcell_to_cell))
+    lcell_to_part .= cell_to_part[lcell_to_cell]
+
+    portion = Gridap.Geometry.DiscreteModelPortion(smodel, lcell_to_cell)
+    model = Gridap.Geometry.UnstructuredDiscreteModel(
+        Gridap.Geometry.UnstructuredGrid(get_grid(portion)),
+        get_grid_topology(portion),
+        get_face_labeling(portion))
+    return (ncells=ncells, lcell_to_cell=lcell_to_cell, lcell_to_part=lcell_to_part, model=model)
+end
+
+function distributed_model(parts, local_parts)
+    partition = map(parts, local_parts) do part, l
+        LocalIndices(l.ncells, part, l.lcell_to_cell, l.lcell_to_part)
+    end
+    # As in GridapDistributed: the communication pattern is symmetric.
+    assembly_neighbors(partition; symmetric=true)
+    gids = PRange(partition)
+    models = map(l -> l.model, local_parts)
+    return GridapDistributed.GenericDistributedDiscreteModel(models, gids)
 end
 
 
