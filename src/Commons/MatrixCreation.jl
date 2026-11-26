@@ -89,6 +89,10 @@ function initialize_matrices(u_adv, params, simcase)
     @info "filling matrices and vectors with values"
     @time update_all_matrices_vectors!(matrices, u_adv, params, simcase)
     @info "matrices and vectors updated"
+    # Collect the garbage of the allocation (triplets, cell matrices) now:
+    # Julia's collector does not see PETSc's memory, so otherwise this garbage
+    # is still alive when PETSc allocates its matrices and preconditioners.
+    GC.gc()
     record_memory!("matrices filled")
 
     return matrices
