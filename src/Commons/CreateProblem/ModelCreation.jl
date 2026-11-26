@@ -159,9 +159,9 @@ function create_model(parts, meshinfo::CartesianMeshParams, D::Int64, rank_parti
         add_tag_from_tags!(labels, "diri0", [1, 2, 4, 3, 6, 7, 8])
         add_tag_from_tags!(labels, "p", [4,])
     elseif D == 3
-        add_tag_from_tags!(model, "diri1", [3,4,7,8,10,12,19,20,24])
-        add_tag_from_tags!(model, "diri0", [1, 2,5,6,9,11,13,14,15,16,17,18,21,22,23,25,26])
-        add_tag_from_tags!(model, "p", [1,])
+        add_tag_from_tags!(labels, "diri1", [3,4,7,8,10,12,19,20,24])
+        add_tag_from_tags!(labels, "diri0", [1, 2,5,6,9,11,13,14,15,16,17,18,21,22,23,25,26])
+        add_tag_from_tags!(labels, "p", [1,])
     end
 
     return model 
