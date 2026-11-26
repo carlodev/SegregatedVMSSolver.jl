@@ -139,6 +139,9 @@ const ALLOWED_VTU_EXPORTS = ["uh", "ph", "uh_analytic", "ph_analytic","uh_avg", 
     fieldexport::Vector{Vector{String}}=[[""]]
     export_field::Bool = (isempty(name_tags[1])) ? false : true
     @assert length(name_tags) == length(fieldexport)
+    surface_format::Symbol = :hdf5 # surface export: :hdf5 (one file per tag) or :csv (legacy, one file per field and time step)
+    @assert surface_format in (:hdf5, :csv) "surface_format must be :hdf5 or :csv, got $surface_format"
+    surface_dir::String = "Results" # folder of the surface export
     vtu_export::Vector{String} = ["uh","ph"]
         
     extra_export::Vector{String} = String[]  

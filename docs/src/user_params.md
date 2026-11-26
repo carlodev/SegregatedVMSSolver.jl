@@ -96,12 +96,31 @@ The user can choose to export the initial conditions and/or the mesh. It is usef
 ```julia
 exportp = ExportParameters(printinitial=true,printmodel=true)
 ```
-The package allows to export the value of velocity, pressure or friction from specific targets on the domain.
-Example 
+#### Surface export
+The package can export the velocity `"uh"`, the pressure `"ph"` and the wall friction `"friction"` at every time step on the faces of given tags of the mesh (the physical groups of a Gmsh mesh), for example the airfoil wall. `name_tags` lists the tags and `fieldexport` the fields of each tag:
 
 ```julia
-exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["uh"]])
+exportp = ExportParameters(name_tags=["airfoil", "topairfoil"], fieldexport=[["ph", "friction"], ["uh"]])
 ```
+
+The friction is `(∇uᵀ·n)·t`, not multiplied by the viscosity, with `n` the unit normal pointing from the body into the fluid and `t` the tangent obtained by rotating `n` by π/2 in the xy plane (the chordwise direction of a spanwise-extruded wall).
+
+The nodes are those of a Lagrangian space of the order of the solver on the tagged faces: the vertices of the faces, plus their edge and face nodes for order 2. Each node is evaluated on one face; at the nodes shared by several faces, discontinuous fields (the normal and the friction) are those of that face.
+
+By default (`surface_format=:hdf5`) each tag is written to one HDF5 file, `<surface_dir>/<tag>.h5` (`surface_dir` is `"Results"` by default), extended at every time step:
+
+| dataset | size | content |
+|---|---|---|
+| `nodes` | D × N | node coordinates |
+| `normals`, `tangents` | D × N | `n` and `t` at the nodes |
+| `owner` | N | process that owns the node |
+| `time` | T | times of the exported steps |
+| `ph`, `friction` | N × T | pressure and friction |
+| `uh` | D × N × T | velocity |
+
+The attributes `tag`, `dimension`, `order` and `fields` describe the file. It can be read with [`SurfaceData`](@ref) (see [Post Processing](@ref)), with `HDF5.jl`, or with any HDF5 tool (for example `h5py`, where the dimensions appear in reverse order).
+
+`surface_format=:csv` writes the former format instead: in `surface_dir`, the files `<tag>_nodes_0.0.csv`, `<tag>_n_Γ_0.0.csv`, `<tag>_t_Γ_0.0.csv`, and one file `<tag>_<field>_<t>.csv` per field and time step, with the vertices of the faces only.
 
 The fields listed in `vtu_export` are written to `save_sim_dir` (`Results_vtu` by default) every `vtu_interval` time steps: every 100 steps by default, `0` writes them only on request.
 

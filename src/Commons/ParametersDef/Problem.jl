@@ -14,7 +14,8 @@ During the time loop it also holds:
   time levels, advanced at every step;
 - `stab_coeff`: the stabilization metrics (G, GG, gg or h), which depend on
   the mesh only and are computed at the first matrix assembly;
-- `export_tags`: the data of the surface export, built by
+- `surface_export`: the surface exporters (or, for the legacy CSV format, its
+  data), built by
   `initialize_export_nodes`.
 
 Unpack fields with property destructuring, e.g. `(; Ω, dΩ) = problem`.
@@ -34,7 +35,7 @@ mutable struct FEProblem{Tparts,Tmodel,TU,TV,TP,TQ,TΩ,TdΩ}
     Ptn::Any
     Ptn1::Any
     stab_coeff::Any
-    export_tags::Any
+    surface_export::Any
 end
 
 FEProblem(parts, model, U, V, P, Q, Ω, dΩ, degree::Int) =
