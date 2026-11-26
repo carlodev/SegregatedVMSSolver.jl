@@ -142,6 +142,9 @@ const ALLOWED_VTU_EXPORTS = ["uh", "ph", "uh_analytic", "ph_analytic","uh_avg", 
     surface_format::Symbol = :hdf5 # surface export: :hdf5 (one file per tag) or :csv (legacy, one file per field and time step)
     @assert surface_format in (:hdf5, :csv) "surface_format must be :hdf5 or :csv, got $surface_format"
     surface_dir::String = "Results" # folder of the surface export
+    checkpoint_interval::Int64 = 0 # write a checkpoint every checkpoint_interval steps (a multiple of matrix_freq_update), 0: never
+    @assert checkpoint_interval >= 0 "checkpoint_interval must be >= 0"
+    checkpoint_dir::String = "Checkpoint" # folder of the checkpoint
     vtu_export::Vector{String} = ["uh","ph"]
         
     extra_export::Vector{String} = String[]  
@@ -155,6 +158,8 @@ end
     u0::Vector = [0.0, 0.0, 0.0]
     restartfile::String = ""
     restart::Bool= (isempty(restartfile)) ? false : true
+    checkpoint::String = "" # folder of a checkpoint (ExportParameters.checkpoint_dir) to continue the run from, exactly
+    @assert isempty(checkpoint) || !restart "give either restartfile or checkpoint"
 end
 
 function InitialParameters(restartfile::String)

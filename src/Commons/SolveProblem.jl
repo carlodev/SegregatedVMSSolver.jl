@@ -19,29 +19,49 @@ using SegregatedVMSSolver.Profiling
 
 export solve_case
 
+include("Checkpoint.jl")
 
+
+"""
+    initialize_solve(simcase, problem) -> (matrices, vectors, (uh_avg, ph_avg), n_start, t_start)
+
+Initial state, matrices and vectors. `n_start` is the last time step already
+done and `t_start` its time: 0 and t0, or the step and time of the checkpoint
+given by `InitialParameters(checkpoint=...)`.
+"""
 function initialize_solve(simcase::SimulationCase, problem::FEProblem)
     (; U, P) = problem
 
     (; t0, dt) = time_params(simcase)
     (; save_sim_dir) = export_params(simcase)
+    (; checkpoint) = initial_params(simcase)
+    restart = !isempty(checkpoint)
 
-    Ut0 = U(t0)
-    Pt0 = P(t0)
-    Ut0_1 = U(t0 + dt)
-    Pt0_1 = P(t0 + dt)
+    # Time of the initial state: t0, or the time of the checkpoint.
+    t_start = restart ? read_checkpoint_info(checkpoint).tn : t0
+    Ut0 = U(t_start)
+    Pt0 = P(t_start)
+    Ut0_1 = U(t_start + dt)
+    Pt0_1 = P(t_start + dt)
 
     problem.Utn, problem.Ptn, problem.Utn1, problem.Ptn1 = Ut0, Pt0, Ut0_1, Pt0_1
 
-    uh0, ph0 = create_initial_conditions(simcase, problem)
-    @info "Initial Conditions Created"
+    if restart
+        # The state is read from the checkpoint once the vectors exist; the
+        # first time step assembles the matrices from it.
+        uh0 = FEFunction(Ut0, zero_free_values(Ut0))
+        ph0 = FEFunction(Pt0, zero_free_values(Pt0))
+    else
+        uh0, ph0 = create_initial_conditions(simcase, problem)
+        @info "Initial Conditions Created"
+    end
     record_memory!("initial conditions")
 
     matrices = initialize_matrices(uh0, problem, simcase)
     vectors = initialize_vectors(matrices, uh0, ph0)
     record_memory!("vectors")
 
-    initialize_export_nodes(problem, simcase)
+    initialize_export_nodes(problem, simcase; restart_time=restart ? t_start : nothing)
     mkpath(save_sim_dir)
     record_memory!("export nodes")
 
@@ -50,7 +70,9 @@ function initialize_solve(simcase::SimulationCase, problem::FEProblem)
     ph_avg = FEFunction(Pt0, vectors.pm)
     set_zeros!(ph_avg.fields)
 
-    return matrices, vectors, (uh_avg, ph_avg)
+    n_start = restart ? first(read_checkpoint!(checkpoint, problem, simcase, vectors, (uh_avg, ph_avg))) : 0
+
+    return matrices, vectors, (uh_avg, ph_avg), n_start, t_start
 end
 
 
@@ -68,12 +90,19 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
     (; petsc_options, matrix_freq_update, M,
     a_err_threshold, θ, Number_Skip_Expansion, petsc_gc_interval) = solver_params(simcase)
 
+    (; checkpoint_interval, checkpoint_dir) = export_params(simcase)
+    check_checkpoint_interval(checkpoint_interval, matrix_freq_update)
+
     time_step = collect(t0+dt:dt:tF)
 
     @timeit TIMER "initialize" begin
-        matrices, vectors, (uh_avg, ph_avg) = initialize_solve(simcase, problem)
+        matrices, vectors, (uh_avg, ph_avg), n_start, t_start = initialize_solve(simcase, problem)
     end
     (; Utn, Utn1, Ptn, Ptn1) = problem
+    if n_start > 0
+        n_start <= length(time_step) && abs(time_step[n_start] - t_start) <= 1e-9 * dt ||
+            error("the checkpoint is at step $n_start, t = $t_start, which is not a step of this run: use the same t0 and dt, and tF > $t_start")
+    end
 
     GridapPETSc.with(args=split(petsc_options)) do
         any(kw -> occursin(kw, petsc_options), ["cuda", "aijcusparse"]) && run(`nvidia-smi`)
@@ -87,12 +116,21 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
         end
         record_memory!("PETSc initial setup")
 
-        uh_tn_updt = FEFunction(Utn, V_.um)
         n_updates = 0
         # Buffer of the extrapolated velocity ũ, see update_ũ!.
         ũ_buffer = pazeros(V_.um)
 
-        for (ntime, tn) in enumerate(time_step)
+        # Advection velocity of the first step. After a checkpoint it is the
+        # one computed at the end of the checkpoint step (see below).
+        uh_tn_updt = if n_start == 0
+            FEFunction(Utn, V_.um)
+        elseif n_start > Number_Skip_Expansion
+            FEFunction(Utn1, update_ũ!(ũ_buffer, V_.ũ_vector))
+        else
+            FEFunction(Utn1, V_.um)
+        end
+        for ntime in (n_start + 1):length(time_step)
+            tn = time_step[ntime]
             step_start = time_ns()
             matrix_update = mod(ntime, matrix_freq_update) == 0
 
@@ -206,6 +244,10 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
 
                     writesolution(problem, simcase, ntime, tn, (uh_tn, ph_tn), (uh_avg, ph_avg))
                     export_fields(problem, simcase, tn, uh_tn, ph_tn)
+                end
+
+                if checkpoint_step(ntime, checkpoint_interval)
+                    @timeit TIMER "checkpoint" write_checkpoint(checkpoint_dir, problem, simcase, V_, (uh_avg, ph_avg), ntime, tn)
                 end
             end
 

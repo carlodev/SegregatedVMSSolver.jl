@@ -150,4 +150,21 @@ airfoil_restart_file = joinpath(@__DIR__,"..", "..", "restarts", "BL_DU89_2D_A1_
 intialp = InitialParameters(airfoil_restart_file)
 ```
 
-The initial file can also be created using the advanced boundary layer initialization. 
+The initial file can also be created using the advanced boundary layer initialization.
+
+#### Checkpoint and restart
+A restart file is interpolated on the new mesh, so the restarted solution is close to, but not the same as, the one it comes from. To continue a long simulation exactly, for example across the wall-time limit of a cluster, write checkpoints:
+
+```julia
+exportp = ExportParameters(checkpoint_interval=1000, checkpoint_dir="Checkpoint")
+```
+
+Every `checkpoint_interval` time steps (at the end of steps 999, 1999, ...), each process writes its part of the state to `checkpoint_dir`: velocity, pressure, the velocity history of the Taylor extrapolation, the time averages, and the state of the synthetic-eddy inflow. Only the latest checkpoint is kept, and it is replaced only once every process has written its part. `checkpoint_interval` must be a multiple of `matrix_freq_update`: the matrices are not saved, the restarted run assembles them at its first step from the saved state.
+
+To continue the run, start the same case (same mesh, number of processes, `t0` and `dt`; `tF` can be larger) from the checkpoint:
+
+```julia
+intialp = InitialParameters(checkpoint="Checkpoint")
+```
+
+The run continues from the step after the checkpoint and gives the same solution, bit for bit, as a run without interruption. The HDF5 surface export continues in the same files (the steps after the checkpoint, if any, are replaced); the diagnostic CSV files (errors, kinetic energy) are appended to, so the steps between the checkpoint and the interruption appear twice. 

@@ -2,7 +2,7 @@
 
 julia_version = "1.12.5"
 manifest_format = "2.0"
-project_hash = "877eb807fa120676c5995801ec9921e3008c87c1"
+project_hash = "549e107a2c01f1f3f2f72f8d8ab92100d6d71fd5"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "f7304359109c768cf32dc5fa2d371565bb63b68a"
@@ -1197,7 +1197,7 @@ uuid = "7e506255-f358-4e82-b7e4-beb19740aa63"
 version = "1.6.0"
 
 [[deps.SegregatedVMSSolver]]
-deps = ["CSV", "DataFrames", "DelimitedFiles", "FFTW", "FillArrays", "Gridap", "GridapDistributed", "GridapGmsh", "GridapPETSc", "LinearAlgebra", "MPI", "NearestNeighbors", "Parameters", "PartitionedArrays", "Random", "ScatteredInterpolation", "SparseArrays", "Statistics", "SyntheticEddyMethod", "TimerOutputs", "Trapz"]
+deps = ["CSV", "DataFrames", "DelimitedFiles", "FFTW", "FillArrays", "Gridap", "GridapDistributed", "GridapGmsh", "GridapPETSc", "HDF5", "LinearAlgebra", "MPI", "NearestNeighbors", "Parameters", "PartitionedArrays", "Random", "ScatteredInterpolation", "SparseArrays", "Statistics", "SyntheticEddyMethod", "TimerOutputs", "Trapz"]
 path = "."
 uuid = "90220dfc-fac3-4908-b895-51c1a1f4cb85"
 version = "3.0.1"

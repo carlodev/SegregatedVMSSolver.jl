@@ -64,13 +64,16 @@ end
 field_components(name::AbstractString, D::Int) = name == "uh" ? D : 1
 
 """
-    SurfaceExporter(problem, tag, fields; order, dir)
+    SurfaceExporter(problem, tag, fields; order, dir, restart_time=nothing)
 
 Collective. Builds the nodes of `tag`, writes the file `<dir>/<tag>.h5`
 with the geometry (nodes, normals, tangents, owners) and empty, extendible
-datasets for `time` and `fields`.
+datasets for `time` and `fields`. When restarting from a checkpoint at
+`restart_time`, an existing file of the same nodes is continued instead: the
+steps after `restart_time` are dropped.
 """
-function SurfaceExporter(problem::FEProblem, tag::AbstractString, fields::AbstractVector; order::Int, dir::AbstractString)
+function SurfaceExporter(problem::FEProblem, tag::AbstractString, fields::AbstractVector; order::Int,
+    dir::AbstractString, restart_time::Union{Nothing,Float64}=nothing)
     unknown = setdiff(fields, SURFACE_FIELDS)
     isempty(unknown) || throw(ArgumentError("surface export of $tag: unknown fields $unknown, the fields are $SURFACE_FIELDS"))
     (; model, parts) = problem
@@ -103,9 +106,30 @@ function SurfaceExporter(problem::FEProblem, tag::AbstractString, fields::Abstra
     tangents = gather_nodal(exporter, nodal_values(exporter, t_Γ, D), D)
     owners = gather_nodal(exporter, map((p, f) -> fill(Float64(p), count_nodes(f)), parts, face_nodes), 1)
     map_main(coords, normals, tangents, owners) do x, n, t, o
-        create_surface_file(exporter, x, n, t, vec(Int32.(o)), order)
+        if restart_time !== nothing && isfile(exporter.file)
+            continue_surface_file(exporter, x, restart_time)
+        else
+            create_surface_file(exporter, x, n, t, vec(Int32.(o)), order)
+        end
     end
     return exporter
+end
+
+# Keep the steps of an existing file up to `restart_time`, after checking
+# that it holds the same nodes and fields.
+function continue_surface_file(e::SurfaceExporter, coords, restart_time::Float64)
+    h5open(e.file, "r+") do f
+        read(f["nodes"]) == coords || error("$(e.file) does not hold the nodes of tag $(e.tag): move it away to restart")
+        all(name -> haskey(f, name), e.fields) || error("$(e.file) does not hold the fields $(e.fields): move it away to restart")
+        times = read(f["time"])
+        keep = count(t -> t <= restart_time + 1e-9 * max(1.0, abs(restart_time)), times)
+        HDF5.set_extent_dims(f["time"], (keep,))
+        for name in e.fields
+            ds = f[name]
+            HDF5.set_extent_dims(ds, (size(ds)[1:end-1]..., keep))
+        end
+        @info "Surface export of $(e.tag): continuing $(e.file) after t = $restart_time ($keep steps kept)"
+    end
 end
 
 count_nodes(face_nodes) = sum(length, face_nodes; init=0)
@@ -236,12 +260,13 @@ function write_step!(e::SurfaceExporter, t::Float64, uh, ph)
 end
 
 """
-    initialize_export_nodes(problem::FEProblem, simcase::SimulationCase)
+    initialize_export_nodes(problem::FEProblem, simcase::SimulationCase; restart_time=nothing)
 
 Prepare the surface export of the tags `name_tags` of `ExportParameters`, in
-the format `surface_format`, and write the geometry of each tag.
+the format `surface_format`, and write the geometry of each tag. When the run
+restarts from a checkpoint at `restart_time`, the HDF5 files are continued.
 """
-function initialize_export_nodes(problem::FEProblem, simcase::SimulationCase)
+function initialize_export_nodes(problem::FEProblem, simcase::SimulationCase; restart_time::Union{Nothing,Float64}=nothing)
     (; export_field, name_tags, fieldexport, surface_format, surface_dir) = export_params(simcase)
     export_field || return nothing
     if surface_format == :csv
@@ -249,7 +274,7 @@ function initialize_export_nodes(problem::FEProblem, simcase::SimulationCase)
     else
         map_main(_ -> mkpath(surface_dir), problem.parts)
         order = fe_order(simcase)
-        problem.surface_export = [SurfaceExporter(problem, tag, fields; order, dir=surface_dir)
+        problem.surface_export = [SurfaceExporter(problem, tag, fields; order, dir=surface_dir, restart_time)
                                   for (tag, fields) in zip(name_tags, fieldexport)]
         for e in problem.surface_export
             @info "Surface export of $(e.tag): $(e.nnodes) nodes, fields $(e.fields), file $(e.file)"

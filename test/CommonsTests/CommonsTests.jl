@@ -16,6 +16,7 @@ include( "TurbParamsTests.jl")
 include("VectorsOperationsTests.jl")
 include("ExportUtilityTests.jl")
 include("SurfaceExportTests.jl")
+include("CheckpointTests.jl")
 
 
 
@@ -46,6 +47,7 @@ function tests_common(backend)
   VectorsOperationsTests.main(params)
   ExportUtilityTests.main()
   SurfaceExportTests.main(distribute)
+  CheckpointTests.main(distribute)
 end #end do distribute
 
 end
