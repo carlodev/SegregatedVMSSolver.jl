@@ -30,11 +30,15 @@ end
 """
     update_ũ_vector!(ũ_vec::Vector, uh_new::AbstractVector)
 
-It updates the vector which stores the values of velocity at previous time steps.
+It updates the vector which stores the values of velocity at previous time steps,
+ordered newest first: `ũ_vec = [uⁿ, uⁿ⁻¹, uⁿ⁻², uⁿ⁻³]`.
 """
 function  update_ũ_vector!(ũ_vec::Vector, uh_new::AbstractVector)
-  circshift!(ũ_vec,-1)
-  ũ_vec[1] = deepcopy(uh_new)
+  # shift right: [uⁿ⁻¹, uⁿ⁻², uⁿ⁻³, uⁿ⁻⁴] -> [uⁿ⁻⁴, uⁿ⁻¹, uⁿ⁻², uⁿ⁻³]
+  circshift!(ũ_vec, 1)
+  # recycle the oldest buffer (uⁿ⁻⁴ no longer needed) for the new value
+  copy!(ũ_vec[1], uh_new)
+  return ũ_vec
 end
 
 """
