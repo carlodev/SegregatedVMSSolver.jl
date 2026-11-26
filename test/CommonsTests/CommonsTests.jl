@@ -14,6 +14,7 @@ include(joinpath("EquationsTests", "EquationsTests.jl"))
 include("MatrixCreationTests.jl")
 include( "TurbParamsTests.jl")
 include("VectorsOperationsTests.jl")
+include("ExportUtilityTests.jl")
 
 
 
@@ -42,6 +43,7 @@ function tests_common(backend)
   MatrixCreationTests.main(uh,ph, params, mcase)
   TurbParametersTests.main(distribute)
   VectorsOperationsTests.main(params)
+  ExportUtilityTests.main()
 end #end do distribute
 
 end

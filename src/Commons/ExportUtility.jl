@@ -290,19 +290,26 @@ function create_cellfield(name_tag::String, uh, ph, friction, fieldexp)
 end
 
 
-# """
-#     rotation(n::VectorValue{2,Float64})
+"""
+    rotation(n::VectorValue)
 
-# It rotates by π/2 the n vector
-# """
-function rotation(n::VectorValue{2,Float64})
-    n1, n2 = [n...]
-    VectorValue(-n2, n1)
-end
+Unit tangent used for the wall friction: the normal `n` rotated by π/2 in
+the xy plane, i.e. the chordwise direction of a spanwise-extruded surface.
+
+- 2D: `(-n₂, n₁)`.
+- 3D: `e_z × n / |e_z × n|`, which is `(-n₂, n₁, 0)` when `n₃ = 0` (an
+  extruded surface: computed exactly as before). When `n` is along `z`
+  (a spanwise end face) there is no chordwise direction, and `e_x` is
+  returned.
+"""
+rotation(n::VectorValue{2,Float64}) = VectorValue(-n[2], n[1])
 
 function rotation(n::VectorValue{3,Float64})
-    n1, n2, n3 = [n...]
-    VectorValue(-n2, n1, n3)
+    n1, n2, n3 = n.data
+    iszero(n3) && return VectorValue(-n2, n1, n3)
+    l = hypot(n1, n2)
+    iszero(l) && return VectorValue(1.0, 0.0, 0.0)
+    return VectorValue(-n2 / l, n1 / l, 0.0)
 end
 
 function initialize_export_nodes(params::Dict{Symbol,Any}, simcase::SimulationCase)
