@@ -364,6 +364,18 @@ function print_on_request(log_dir::String)
     return flag
 end
 
+"""
+    print_on_request(log_dir::String, parts)
+
+`print_on_request(log_dir)` evaluated on the main part only and broadcast to
+all parts: one directory listing per step instead of one per rank, and every
+rank takes the same decision before the collective VTU output.
+"""
+function print_on_request(log_dir::String, parts)
+    flag = map_main(_ -> print_on_request(log_dir), parts; otherwise=_ -> false)
+    return PartitionedArrays.getany(emit(flag))
+end
+
 
 function writesolution(params::Dict{Symbol,Any}, simcase::SimulationCase, ntime::Int64, tn::Float64, fields::Tuple, avg_fields::Tuple)
     benchmark = simcase.simulationp.exportp.benchmark
@@ -371,7 +383,7 @@ function writesolution(params::Dict{Symbol,Any}, simcase::SimulationCase, ntime:
     nsub = simcase.sprob.method.order
 
     if !benchmark
-        if (mod(ntime, 100) == 0 || print_on_request(log_dir))
+        if (mod(ntime, 100) == 0 || print_on_request(log_dir, params[:parts]))
             save_sim_dir = simcase.simulationp.exportp.save_sim_dir
             case = typeof(simcase)
             save_path = joinpath(save_sim_dir, "$(case)_$(tn)_.vtu")
