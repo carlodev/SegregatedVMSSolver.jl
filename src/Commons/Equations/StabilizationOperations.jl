@@ -1,6 +1,10 @@
 val_u(x) = x
 val_u(x::Gridap.Fields.ForwardDiff.Dual) = x.value
 
+# Component-wise val_u. Mapping over the tuple keeps the length known to the
+# compiler; splatting a broadcast result allocates at every quadrature point.
+val_u(u::VectorValue) = VectorValue(map(val_u, u.data))
+
 # ── Effective Δt computation ───────────────────────────────────────────────────
 
 """
@@ -14,7 +18,7 @@ function compute_dt_eff(dt::Float64, ::NoLimiter, uun, G, GG, ν::Float64)
 end
 
 function compute_dt_eff(dt::Float64, limiter::AdvectiveLimiter, uun, G, GG, ν::Float64)
-    uu_new = VectorValue(val_u.(uun)...)
+    uu_new = val_u(uun)
     iszero(norm(uu_new)) && return dt
     adv = uu_new ⋅ G ⋅ uu_new
     iszero(adv) && return dt
@@ -27,7 +31,7 @@ function compute_dt_eff(dt::Float64, limiter::DiffusiveLimiter, uun, G, GG, ν::
 end
 
 function compute_dt_eff(dt::Float64, limiter::CombinedLimiter, uun, G, GG, ν::Float64)
-    uu_new  = VectorValue(val_u.(uun)...)
+    uu_new  = val_u(uun)
     adv     = uu_new ⋅ G ⋅ uu_new
     dt_adv  = (iszero(norm(uu_new)) || iszero(adv)) ? Inf : limiter.C_adv / sqrt(adv)
     dt_diff = iszero(ν) ? Inf : limiter.C_diff / (ν * sqrt(GG))
@@ -63,6 +67,27 @@ end
 # ── Momentum stabilization ─────────────────────────────────────────────────────
 
 """
+    tau_m(uun, G, GG, C₁, C₂, ν, dt, dt_limiter)
+
+τ_M at one point, for the advection velocity `uun` and the cell metrics `G`
+and `GG`.
+"""
+@inline function tau_m(uun, G, GG, C₁, C₂, ν, dt, dt_limiter)
+    dt_eff = compute_dt_eff(dt, dt_limiter, uun, G, GG, ν)
+
+    τ₁ = C₁ * (2 / dt_eff)^2
+    τ₃ = C₂ * (ν^2 * GG)
+
+    uu_new = val_u(uun)
+    if iszero(norm(uu_new))
+        return (τ₁ .+ τ₃) .^ (-1 / 2)
+    end
+
+    τ₂ = uu_new ⋅ G ⋅ uu_new
+    return (τ₁ .+ τ₂ .+ τ₃) .^ (-1 / 2)
+end
+
+"""
     momentum_stabilization(uu, stab_coeff::TensorStabilization, simcase)
 
 τ_M from Bazilevs et al. (2007), with an optional Δt floor enforced
@@ -77,20 +102,12 @@ function momentum_stabilization(uu, stab_coeff::TensorStabilization, simcase::Si
 
     @sunpack ν, dt = simcase
 
-    function τm(uun, G, GG)
-        dt_eff = compute_dt_eff(dt, dt_limiter, uun, G, GG, ν)
+    # Ci is a Vector{Real}: indexing it inside τm would dispatch dynamically
+    # at every quadrature point.
+    C₁ = Float64(Ci[1])
+    C₂ = Float64(Ci[2])
 
-        τ₁ = Ci[1] * (2 / dt_eff)^2
-        τ₃ = Ci[2] * (ν^2 * GG)
-
-        uu_new = VectorValue(val_u.(uun)...)
-        if iszero(norm(uu_new))
-            return (τ₁ .+ τ₃) .^ (-1 / 2)
-        end
-
-        τ₂ = uu_new ⋅ G ⋅ uu_new
-        return (τ₁ .+ τ₂ .+ τ₃) .^ (-1 / 2)
-    end
+    τm(uun, G, GG) = tau_m(uun, G, GG, C₁, C₂, ν, dt, dt_limiter)
 
     return τm ∘ (uu, G, GG)
 end
