@@ -48,9 +48,8 @@ mcase = Cylinder(meshp,simparams,sprob)
 
 
 # Create folder and file
-mkdir("Log")
-open("Log/PrintSim.txt", "w") do file
-end
+mkpath("Log")
+touch(joinpath("Log", "PrintSim.txt")) # .vtu at every step while the file exists
 
 
 SegregatedVMSSolver.solve(mcase, backend)

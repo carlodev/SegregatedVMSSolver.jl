@@ -1,6 +1,5 @@
 using PartitionedArrays
 using SegregatedVMSSolver
-using Test
 using SegregatedVMSSolver.ParametersDef
 using SegregatedVMSSolver.SolverOptions
 
@@ -28,6 +27,8 @@ solver_options = " -vel_ksp_type gmres -vel_pc_type gamg -vel_ksp_rtol 1.e-4 -ve
 
 physicalp = PhysicalParameters(Re=Re)
 solverp = SolverParameters(matrix_freq_update=10,M=10,Number_Skip_Expansion=1e5,petsc_options=solver_options)
+# Surface export of the airfoil wall: Results/airfoil.h5, read by
+# examples/PostProcessing/AirfoilPostProcessing.jl
 exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["uh","ph","friction"]])
 
 
@@ -40,10 +41,10 @@ simparams = SimulationParameters(timep,physicalp,solverp,exportp,intialp)
 mcase = Airfoil(meshp,simparams,sprob)
 
 
-# Create folder and file
-mkdir("Log")
-open("Log/PrintSim.txt", "w") do file
-end
+# Write the .vtu fields at every time step while Log/PrintSim.txt exists
+# (delete the file to stop): useful to watch the first steps.
+mkpath("Log")
+touch(joinpath("Log", "PrintSim.txt"))
 
 
 SegregatedVMSSolver.solve(mcase, backend)
