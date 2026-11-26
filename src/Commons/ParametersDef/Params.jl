@@ -133,6 +133,8 @@ const ALLOWED_VTU_EXPORTS = ["uh", "ph", "uh_analytic", "ph_analytic","uh_avg", 
     benchmark::Bool=false
     log_dir::String="Log"
     save_sim_dir::String="Results_vtu"
+    vtu_interval::Int64=100 # write the .vtu fields every vtu_interval time steps, 0: only on request (log_dir/PrintSim.txt)
+    @assert vtu_interval >= 0 "vtu_interval must be >= 0"
     name_tags::Vector{String}=[""]
     fieldexport::Vector{Vector{String}}=[[""]]
     export_field::Bool = (isempty(name_tags[1])) ? false : true

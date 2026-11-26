@@ -385,12 +385,12 @@ end
 
 
 function writesolution(params::Dict{Symbol,Any}, simcase::SimulationCase, ntime::Int64, tn::Float64, fields::Tuple, avg_fields::Tuple)
-    benchmark = simcase.simulationp.exportp.benchmark
-    log_dir = simcase.simulationp.exportp.log_dir
+    @unpack benchmark, log_dir, vtu_interval = simcase.simulationp.exportp
     nsub = simcase.sprob.method.order
 
     if !benchmark
-        if (mod(ntime, 100) == 0 || print_on_request(log_dir, params[:parts]))
+        on_interval = vtu_interval > 0 && mod(ntime, vtu_interval) == 0
+        if on_interval || print_on_request(log_dir, params[:parts])
             save_sim_dir = simcase.simulationp.exportp.save_sim_dir
             case = typeof(simcase)
             save_path = joinpath(save_sim_dir, "$(case)_$(tn)_.vtu")

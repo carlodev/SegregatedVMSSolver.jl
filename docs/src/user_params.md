@@ -103,8 +103,14 @@ Example
 exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["uh"]])
 ```
 
+The fields listed in `vtu_export` are written to `save_sim_dir` (`Results_vtu` by default) every `vtu_interval` time steps: every 100 steps by default, `0` writes them only on request.
+
+```julia
+exportp = ExportParameters(vtu_interval=500, vtu_export=["uh", "ph", "uh_avg"])
+```
+
 !!! info "Export `.vtu` files" 
-    Exporting `.vtu` files can rapidly fill the disk space. By default, a `.vtu` file is exported every 100 time steps. You can enable a continuous exporting of `.vtu` files creating the following file : `Log/PrintSim.txt`
+    Exporting `.vtu` files can rapidly fill the disk space. You can also ask for them while the simulation runs: as long as the file `Log/PrintSim.txt` exists (`log_dir` in `ExportParameters`), the fields are written at every time step. Delete or rename the file to stop.
 
 
 ### InitialParameters
