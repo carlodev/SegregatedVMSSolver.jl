@@ -519,29 +519,26 @@ function compute_enstrophy_ek(simcase, params::Dict{Symbol,Any}, fields::Tuple, 
     uh, _ = fields
     @unpack dΩ,parts = params
 
-    wh = ∇×uh
-
-    ### Compute Kinetic Energy
-    Ek = 0.5 .* sum(∫(uh ⋅ uh) * dΩ) #not normalized with the volume
-
-    ### Compute Dissipation or Enstrophy https://en.wikipedia.org/wiki/Enstrophy
-    Enstrophy = sum(∫(wh ⋅ wh) * dΩ) #not normalized with the volume
-
-    
-
     ALLOWED_EXPORTS = ["Enstrophy", "KineticEnergy"]
     selected_exports = intersect(ALLOWED_EXPORTS, simcase.simulationp.exportp.extra_export)
-
+    # Each quantity is an integral over the whole domain: compute only the
+    # requested ones.
+    isempty(selected_exports) && return
 
     # Construct data array dynamically
     data = [tn]
     headers = ["time"]
     if "Enstrophy" in selected_exports
+        ### Compute Dissipation or Enstrophy https://en.wikipedia.org/wiki/Enstrophy
+        wh = ∇×uh
+        Enstrophy = sum(∫(wh ⋅ wh) * dΩ) #not normalized with the volume
         push!(data, Enstrophy)
         push!(headers, "Enstrophy")
 
     end
     if "KineticEnergy" in selected_exports
+        ### Compute Kinetic Energy
+        Ek = 0.5 .* sum(∫(uh ⋅ uh) * dΩ) #not normalized with the volume
         push!(data, Ek)
         push!(headers, "KineticEnergy")
 
