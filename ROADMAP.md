@@ -106,10 +106,17 @@ Workflow:
    - The cause is reduction order in the MPI/PETSc parallel code.
    - 1-rank runs are bitwise reproducible.
    - So `check.jl` runs every case twice, as a short 1-rank variant checked bit for bit and on 4 ranks checked within the noise.
+6. `benchmark/` stays out of git (it is in `.gitignore`), and so do the run outputs `Log/`, `PrintSim.txt` and `*.pvd`.
+   - The harness, the baselines and the stored results exist only on this machine.
+   - Commit messages quote the numbers they need, so the history does not depend on them.
 
 ## 3. Phases
 
+Phases 0–2 were committed on 2026-11-26, one commit per item; the hashes are given in each phase.
+
 ### Phase 0: benchmark and baselines (done)
+
+Commit: `74ed328` (Profiling module and instrumentation). The harness itself is in `benchmark/`, which is not versioned (rule 6).
 
 - [x] Rewrite `benchmark/` around a shared harness, with one profiling script per reference case. Each case keeps the settings of its example:
   - `profile_taylorgreen2d.jl` (`examples/2D/TaylorGreen2D.jl`): full run, compared with the analytical solution.
@@ -144,6 +151,8 @@ Workflow:
   - Addressed in Phase 1.
 
 ### Phase 1: memory [=] (done)
+
+Commits: `34a7ba6` (item 1), `0ec74e1` (items 2–3), `1055c44` (item 4), `f2188ea` (item 5).
 
 **What changed:**
 
@@ -208,6 +217,10 @@ Memory is summed over 4 ranks, and the "data" part is the memory above the runti
 ### Phase 2: matrix storage, PETSc handoff and speed (partly done)
 
 Executed on 2026-11-26 with minimal changes to the code: the small, local [=] items. The structural items (pattern builder, CSR storage, τm at quadrature points) are not done; see "Not done" below.
+
+Commits: `af8710e` (item 1), `ea650fc` (item 2), `5c29169` (item 3), `3a1d256` (item 4), `ac2cf94` (item 5). Two more [=] speedups went in with this phase:
+- `569dce4`: the Cartesian stretching map no longer allocates (Gridap evaluates it at every node access);
+- `bebf29e`: τm is evaluated through a type-stable function (`Ci` converted to Float64 once, `val_u` without splatting).
 
 **What changed:**
 
@@ -313,15 +326,24 @@ Verify each item at the level of its tag.
 Apply the items one at a time and check after each. Minor items can be grouped.
 
 1. **[!] Bug fixes, one commit each.**
-   - **Already on this branch, before Phase 0, so the baselines include it:** `update_ũ_vector!` used to shift the velocity history left and then overwrite the first slot, which scrambled it to (new, uⁿ⁻², uⁿ⁻³, uⁿ⁻¹). It now keeps newest-first order. Results differ from `master` whenever the Taylor extrapolation is active (`ntime > Number_Skip_Expansion`, e.g. TGV2D). Give it its own commit with this explanation.
+   - [x] **`update_ũ_vector!` history order** (`09be2b0`).
+     - It used to shift the velocity history left and then overwrite the first slot. From the fourth step on the history was (uⁿ, uⁿ⁻³, uⁿ⁻², uⁿ⁻¹) instead of (uⁿ, uⁿ⁻¹, uⁿ⁻², uⁿ⁻³). It now keeps newest-first order.
+     - Results differ from `master` whenever the Taylor extrapolation is active (`ntime > Number_Skip_Expansion`, e.g. TGV2D).
+     - It was on the branch before Phase 0, so the baselines include it.
 
    None of the fixes below changes the reference cases.
-   - The 3D `is_tag` in [AddNewTags.jl](src/Commons/CreateProblem/AddNewTags.jl) compares x where it should compare y.
+   - [x] **3D boundary tags of the Cartesian model builder** (`72a26b6`), found while committing Phases 0–2.
+     - The 3D branch called `add_tag_from_tags!` on the distributed model, which has no such method (only face labelings do).
+     - So 3D cases on a `CartesianMeshParams` mesh stopped with a MethodError. They now use the face labeling, as the 2D branch does.
+   - [x] **3D `is_tag` in [AddNewTags.jl](src/Commons/CreateProblem/AddNewTags.jl)** (`IS_TAG_COMMIT`).
+     - It compared x where it should compare y, and |x|, |y|, |z| instead of the signed coordinates.
+     - It now does what the 2D version does. No case uses it yet (only the 2D TaylorGreen adds a centre tag).
+     - `AddNewTagsTests` now checks, in 2D and 3D, that the tag lands on the right vertex; the old code tagged no vertex in 3D.
    - Pressure restart looks up 2D coordinates in a 3D tree ([Restart.jl](src/Commons/CreateProblem/Restart.jl)).
    - The time-average window compares times for exact floating-point equality.
    - The 3D "tangent" for friction is only tangent when the normal has no z component.
 2. **[=] Minor batch:**
-   - Remove the debug VTK file that `segregated_equations` writes for TaylorGreen at every matrix update ([StabilizedEquations.jl](src/Commons/Equations/StabilizedEquations.jl)).
+   - Delete the debug VTK export of τm and τc that `segregated_equations` wrote for TaylorGreen at every matrix update ([StabilizedEquations.jl](src/Commons/Equations/StabilizedEquations.jl)). It is already commented out (`76230f1`); only the dead block remains.
    - Make the VTU output interval a parameter; it is hard-coded to 100 steps.
    - Clean up the dependencies:
      - Revise, Test and Pkg are runtime dependencies;

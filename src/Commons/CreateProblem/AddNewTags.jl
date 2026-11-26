@@ -54,7 +54,8 @@ function add_new_tag!(model, tag_coordinate::Point, tagname::String; a_tol=1e-8)
     end
 
     function is_tag(x::Vector{VectorValue{3,Float64}})
-        isapprox(norm(getindex.(x,1)), tag_coordinate[1], atol=a_tol) && isapprox(norm(getindex.(x,1)), tag_coordinate[2], atol=a_tol) && isapprox(norm(getindex.(x,3)), tag_coordinate[3], atol=a_tol)
+        x = x[1]
+        isapprox(getindex(x,1), tag_coordinate[1], atol=a_tol) && isapprox(getindex(x,2), tag_coordinate[2], atol=a_tol) && isapprox(getindex(x,3), tag_coordinate[3], atol=a_tol)
     end
 
     create_new_tag!(model,tagname,is_tag)
