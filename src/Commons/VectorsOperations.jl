@@ -118,33 +118,38 @@ end
 # end
 
 
-function update_time_average(field_tn, field_avg, U, tn::Float64, time_step_idx::Int64, time_step::Vector{Float64}, timep::TimeParameters)
+"""
+    time_window_steps(time_step::Vector{Float64}, time_window::Tuple)
 
-  if timep.time_average
-
-    tw0 = timep.time_window[1]
-    twf = timep.time_window[2]
-    if tw0<=tn<=twf
-    
-    first_time_step = findfirst(x->x==tw0,time_step)
-    last_time_step = findfirst(x->x==twf,time_step)
-    n_time_step = findfirst(x->x==tn,time_step)
-
-    n_window_step = n_time_step - first_time_step +1 
-
-    Ntimes = last_time_step-first_time_step+1
-    @assert n_window_step<= Ntimes
-
-    @info "updating time average"
-  
-    field_avg = update_avg_dofs(field_tn, field_avg, U, n_window_step)
-  
-  end
-
+Indices of the first and last time steps inside `time_window = (tw0, twf)`.
+The bounds need not be on the time grid: the window starts at the first
+step ≥ tw0 and ends at the last step ≤ twf, up to a round-off tolerance.
+"""
+function time_window_steps(time_step::Vector{Float64}, time_window::Tuple)
+  tw0, twf = time_window
+  dt = length(time_step) > 1 ? time_step[2] - time_step[1] : 1.0
+  ε = 1e-6 * abs(dt) # round-off of the time grid, far below one step
+  first_step = findfirst(t -> t >= tw0 - ε, time_step)
+  last_step = findlast(t -> t <= twf + ε, time_step)
+  return first_step, last_step
 end
 
-return field_avg
+function update_time_average(field_tn, field_avg, U, tn::Float64, time_step_idx::Int64, time_step::Vector{Float64}, timep::TimeParameters)
 
+  timep.time_average || return field_avg
+
+  first_step, last_step = time_window_steps(time_step, timep.time_window)
+  (isnothing(first_step) || isnothing(last_step)) && return field_avg
+
+  if first_step <= time_step_idx <= last_step
+    n_window_step = time_step_idx - first_step + 1
+
+    @info "updating time average"
+
+    field_avg = update_avg_dofs(field_tn, field_avg, U, n_window_step)
+  end
+
+  return field_avg
 end
 
 

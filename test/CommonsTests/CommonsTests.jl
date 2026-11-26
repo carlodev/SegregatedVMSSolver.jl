@@ -13,6 +13,7 @@ include(joinpath("EquationsTests", "EquationsTests.jl"))
 
 include("MatrixCreationTests.jl")
 include( "TurbParamsTests.jl")
+include("VectorsOperationsTests.jl")
 
 
 
@@ -40,12 +41,12 @@ function tests_common(backend)
   EquationsTests.main(uh, params, mcase)
   MatrixCreationTests.main(uh,ph, params, mcase)
   TurbParametersTests.main(distribute)
+  VectorsOperationsTests.main(params)
 end #end do distribute
 
 end
 
-
-tests_common(with_debug)
+# tests_common(with_debug) is called by test/sequential/SequentialTests.jl.
 
 
 
