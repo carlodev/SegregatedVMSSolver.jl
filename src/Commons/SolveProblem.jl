@@ -134,6 +134,8 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
 
         uh_tn_updt = FEFunction(Utn, V_.um)
         n_updates = 0
+        # Buffer of the extrapolated velocity ũ, see update_ũ!.
+        ũ_buffer = pazeros(V_.um)
 
         for (ntime, tn) in enumerate(time_step)
             step_start = time_ns()
@@ -230,7 +232,7 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
 
                     uh_tn_updt = FEFunction(Utn1, V_.um)
                     if ntime > Number_Skip_Expansion
-                        uh_tn_updt = FEFunction(Utn1, update_ũ(V_.ũ_vector))
+                        uh_tn_updt = FEFunction(Utn1, update_ũ!(ũ_buffer, V_.ũ_vector))
                     end
 
                     uh_tn = FEFunction(Utn, V_.um)

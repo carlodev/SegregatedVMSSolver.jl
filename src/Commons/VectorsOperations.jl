@@ -11,6 +11,7 @@ using SegregatedVMSSolver.ParametersDef
 export create_ũ_vector
 export update_ũ_vector!
 export update_ũ
+export update_ũ!
 export pazeros
 export set_zeros!
 export update_time_average
@@ -41,15 +42,33 @@ function  update_ũ_vector!(ũ_vec::Vector, uh_new::AbstractVector)
   return ũ_vec
 end
 
+const ũ_COEFFICIENTS = (2.1875, -2.1875, 1.3125, -0.3125)
+
 """
   update_ũ(ũ_vec::Vector)
 
 It uses the Taylor expansion proposed by [Banyai2016](@cite)
 """
 function update_ũ(ũ_vec::Vector)
-  coeff = [2.1875, -2.1875, 1.3125, -0.3125]
-  updt_ũ = ũ_vec[1]*coeff[1] + ũ_vec[2] *coeff[2] + ũ_vec[3] *coeff[3] + ũ_vec[4]*coeff[4]
-    return updt_ũ
+  c1, c2, c3, c4 = ũ_COEFFICIENTS
+  updt_ũ = ũ_vec[1]*c1 + ũ_vec[2]*c2 + ũ_vec[3]*c3 + ũ_vec[4]*c4
+  return updt_ũ
+end
+
+"""
+  update_ũ!(ũ::PVector, ũ_vec::Vector)
+
+`update_ũ` into the preallocated `ũ`, without the seven temporary vectors.
+Each owned value is computed with the same operations in the same order,
+((c1 u1 + c2 u2) + c3 u3) + c4 u4, so the result is identical. Ghost values
+are not set: `FEFunction` makes them consistent from the owned values.
+"""
+function update_ũ!(ũ::PVector, ũ_vec::Vector)
+  c1, c2, c3, c4 = ũ_COEFFICIENTS
+  map(own_values(ũ), map(own_values, ũ_vec)...) do u, u1, u2, u3, u4
+    @. u = c1 * u1 + c2 * u2 + c3 * u3 + c4 * u4
+  end
+  return ũ
 end
 
 
