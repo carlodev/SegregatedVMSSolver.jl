@@ -18,6 +18,74 @@ export initialize_vectors
 export initialize_matrices
 export compute_matrices
 export update_all_matrices_vectors!
+export SegregatedMatrices
+export SegregatedVectors
+
+
+"""
+    SegregatedMatrices
+
+Matrices of the segregated scheme and the Dirichlet contributions of their
+forms (the right-hand sides of the affine operators that assemble them):
+
+- `Auu`, `Aup`, `Apu`, `App`: the blocks of the stabilized operator;
+- `Tpu`: the time-derivative block of the continuity equation;
+- `ML = Tuu + θ dt Auu`, and `inv_ML`, the inverse of its row sums;
+- `S`: the pressure matrix;
+- `Vec_Auu`, `Vec_Aup`, `Vec_Apu`, `Vec_App`: Dirichlet contributions of the
+  four blocks, `Vec_Au = Vec_Auu + Vec_Aup` and `Vec_Ap = Vec_Apu + Vec_App`.
+
+Tuu has no matrix of its own: it is assembled into the storage of `ML`.
+"""
+struct SegregatedMatrices{TTpu,TAuu,TAup,TApu,TApp,TML,TinvML,TS,TVuu,TVup,TVpu,TVpp,TVu,TVp}
+    Tpu::TTpu
+    Auu::TAuu
+    Aup::TAup
+    Apu::TApu
+    App::TApp
+    ML::TML
+    inv_ML::TinvML
+    S::TS
+    Vec_Auu::TVuu
+    Vec_Aup::TVup
+    Vec_Apu::TVpu
+    Vec_App::TVpp
+    Vec_Au::TVu
+    Vec_Ap::TVp
+end
+
+SegregatedMatrices(; Tpu, Auu, Aup, Apu, App, ML, inv_ML, S, Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap) =
+    SegregatedMatrices(Tpu, Auu, Aup, Apu, App, ML, inv_ML, S, Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap)
+
+"""
+    SegregatedVectors
+
+Vectors of the segregated scheme, with the ghost layout of the matrices they
+multiply:
+
+- `um`, `pm`, `am`: velocity, pressure and acceleration of the current inner
+  iteration;
+- `sum_pm`: sum of the pressure increments of the time step;
+- `Δa_star`, `Δpm1`, `Δa`: increments of the inner iteration;
+- `b1`, `b2`: right-hand sides of the velocity and pressure systems;
+- `ũ_vector`: the velocity at the last four time steps, newest first, for
+  the Taylor extrapolation of the advection velocity.
+"""
+struct SegregatedVectors{Tp,Tu,Ta,Tsp,Tdas,Tdp,Tda,Tb1,Tb2,Th}
+    pm::Tp
+    um::Tu
+    am::Ta
+    sum_pm::Tsp
+    Δa_star::Tdas
+    Δpm1::Tdp
+    Δa::Tda
+    b1::Tb1
+    b2::Tb2
+    ũ_vector::Th
+end
+
+SegregatedVectors(; pm, um, am, sum_pm, Δa_star, Δpm1, Δa, b1, b2, ũ_vector) =
+    SegregatedVectors(pm, um, am, sum_pm, Δa_star, Δpm1, Δa, b1, b2, ũ_vector)
 
 
 """
@@ -54,40 +122,37 @@ end
 
 
 """
-    initialize_vectors(matrices::Tuple, uh0, ph0)
+    initialize_vectors(matrices::SegregatedMatrices, uh0, ph0) -> SegregatedVectors
 
 Allocate the persistent vectors used by the segregated solver: velocity,
 pressure, acceleration, their increments, and the RHS buffers `b1` and `b2`.
 """
-function initialize_vectors(matrices::Tuple, uh0, ph0)
-    _, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
-    Mat_ML, Mat_inv_ML, Mat_S,
-    Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap = matrices
+function initialize_vectors(matrices::SegregatedMatrices, uh0, ph0)
+    (; Tpu, Auu, Aup, Apu, ML, S, Vec_Au, Vec_Ap) = matrices
 
-    vec_pm = GridapDistributed.change_ghost(get_free_dof_values(ph0), Mat_Aup)
-    vec_um = GridapDistributed.change_ghost(get_free_dof_values(uh0), Mat_Auu)
+    um = GridapDistributed.change_ghost(get_free_dof_values(uh0), Auu)
 
-    vec_am     = pazeros(Mat_ML)
-    vec_sum_pm = pazeros(Mat_Aup)
-    Δa_star    = pazeros(Mat_Apu)
-    Δpm1       = pazeros(Mat_S)
-    Δa         = pazeros(Mat_Tpu)
-
-    b1 = pazeros(Vec_Au)
-    b2 = pazeros(Vec_Ap)
-    ũ_vector = create_ũ_vector(vec_um)
-
-    return vec_pm, vec_um, vec_am, vec_sum_pm, Δa_star, Δpm1, Δa, b1, b2, ũ_vector
+    return SegregatedVectors(;
+        pm = GridapDistributed.change_ghost(get_free_dof_values(ph0), Aup),
+        um,
+        am = pazeros(ML),
+        sum_pm = pazeros(Aup),
+        Δa_star = pazeros(Apu),
+        Δpm1 = pazeros(S),
+        Δa = pazeros(Tpu),
+        b1 = pazeros(Vec_Au),
+        b2 = pazeros(Vec_Ap),
+        ũ_vector = create_ũ_vector(um))
 end
 
 
-function initialize_matrices(u_adv, params, simcase)
+function initialize_matrices(u_adv, problem, simcase)
     @info "allocating matrices and vectors"
-    matrices = allocate_all_matrices_vectors(u_adv, params, simcase)
+    matrices = allocate_all_matrices_vectors(u_adv, problem, simcase)
     @info "matrices and vectors allocated"
 
     @info "filling matrices and vectors with values"
-    @time update_all_matrices_vectors!(matrices, u_adv, params, simcase)
+    @time update_all_matrices_vectors!(matrices, u_adv, problem, simcase)
     @info "matrices and vectors updated"
     # Collect the garbage of the allocation (triplets, cell matrices) now:
     # Julia's collector does not see PETSc's memory, so otherwise this garbage
@@ -100,7 +165,7 @@ end
 
 
 """
-    allocate_all_matrices_vectors(u_adv, params, simcase)
+    allocate_all_matrices_vectors(u_adv, problem, simcase)
 
 Allocate the matrices and vectors of the segregated scheme.
 
@@ -117,13 +182,11 @@ matrix per pair is built from triplets, and the others are copies of it
 
 Tuu has no matrix of its own: it is assembled into ML's storage, and ML =
 Tuu + θ dt Auu is completed in place (see `update_all_matrices_vectors!`).
-Its slot in the returned tuple is `nothing`.
 """
-function allocate_all_matrices_vectors(u_adv, params, simcase)
-    _, _, Auu, Aup, Apu, App, _, _, rhs = segregated_equations(u_adv, params, simcase)
+function allocate_all_matrices_vectors(u_adv, problem, simcase)
+    _, _, Auu, Aup, Apu, App, _, _, rhs = segregated_equations(u_adv, problem, simcase)
 
-    @unpack Utn1, Ptn1, tests = params
-    V, Q = tests
+    (; Utn1, Ptn1, V, Q) = problem
 
     Mat_Auu, Vec_Auu = allocate_matrix_and_vector(Auu, rhs, Utn1, V)
     record_memory!("allocate Auu")
@@ -143,9 +206,9 @@ function allocate_all_matrices_vectors(u_adv, params, simcase)
     Vec_Ap     = Vec_Apu + Vec_App
     Vec_Au     = Vec_Auu + Vec_Aup
 
-    return nothing, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
-           Mat_ML, Mat_inv_ML, Mat_S,
-           Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap
+    return SegregatedMatrices(; Tpu=Mat_Tpu, Auu=Mat_Auu, Aup=Mat_Aup, Apu=Mat_Apu, App=Mat_App,
+        ML=Mat_ML, inv_ML=Mat_inv_ML, S=Mat_S,
+        Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap)
 end
 
 
@@ -156,22 +219,21 @@ end
 
 
 """
-    update_all_matrices_vectors!(matrices, u_adv, params, simcase)
+    update_all_matrices_vectors!(matrices, u_adv, problem, simcase)
 
 Reassemble all bilinear-form matrices and their associated Dirichlet
 contribution vectors in place, then refresh the lumped inverse `Mat_inv_ML`
 and the combined Vec_Au, Vec_Ap.
 """
-function update_all_matrices_vectors!(matrices::Tuple, u_adv, params, simcase)
-    _, Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App,
-    Mat_ML, Mat_inv_ML, Mat_S,
-    Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap = matrices
+function update_all_matrices_vectors!(matrices::SegregatedMatrices, u_adv, problem, simcase)
+    (; Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap) = matrices
+    Mat_Tpu, Mat_Auu, Mat_Aup, Mat_Apu, Mat_App = matrices.Tpu, matrices.Auu, matrices.Aup, matrices.Apu, matrices.App
+    Mat_ML, Mat_inv_ML, Mat_S = matrices.ML, matrices.inv_ML, matrices.S
 
-    @unpack Utn1, Ptn1, tests = params
-    V, Q = tests
+    (; Utn1, Ptn1, V, Q) = problem
 
     @timeit TIMER "weak forms" begin
-        Tuu, Tpu, Auu, Aup, Apu, App, _, S, _ = segregated_equations(u_adv, params, simcase)
+        Tuu, Tpu, Auu, Aup, Apu, App, _, S, _ = segregated_equations(u_adv, problem, simcase)
     end
 
     @timeit TIMER "Tpu" update_matrix!(Tpu, Mat_Tpu, Utn1, Q)
@@ -187,11 +249,12 @@ function update_all_matrices_vectors!(matrices::Tuple, u_adv, params, simcase)
     # then add θ dt Auu in place, instead of integrating Tuu and Auu a second
     # time. Element by element this is the same Tuu + θ dt Auu as before, when
     # Tuu had a matrix of its own.
-    @sunpack θ, dt = simcase
+    (; θ) = solver_params(simcase)
+    (; dt) = time_params(simcase)
     @timeit TIMER "ML" begin
         @timeit TIMER "Tuu" update_matrix!(Tuu, Mat_ML, Utn1, V)
         if !add_scaled!(Mat_ML, Mat_Auu, θ * dt)
-            ML = segregated_equations(u_adv, params, simcase)[7]
+            ML = segregated_equations(u_adv, problem, simcase)[7]
             update_matrix!(ML, Mat_ML, Utn1, V)
         end
     end

@@ -28,11 +28,20 @@ export Periodic
 
 export create_new_case
 export printstructure
-export search_field
-export @sunpack
 export compute_fluctuation
 
+export time_params
+export physical_params
+export turbulence_params
+export solver_params
+export export_params
+export initial_params
+export mesh_params
+export space_dim
+export fe_order
+
 export UserParameters
+export FEProblem
 
 export TimeParameters
 export PhysicalParameters
@@ -71,5 +80,6 @@ include("AnalyticalSolution.jl")
 include("Params.jl")
 include("StabilizationStruct.jl")
 include("Cases.jl")
+include("Problem.jl")
 
 end

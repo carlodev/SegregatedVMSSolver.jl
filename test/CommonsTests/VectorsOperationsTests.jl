@@ -32,7 +32,7 @@ end
 
 function main(params)
     test_time_window_steps()
-    test_update_time_average(params[:P](0.0))
+    test_update_time_average(params.P(0.0))
 end
 
 end

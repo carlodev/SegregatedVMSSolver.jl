@@ -3,7 +3,6 @@ module Interfaces
 using SyntheticEddyMethod
 using PartitionedArrays
     
-export @sunpack
 export evaluate_convergence
 export pvnorm
 

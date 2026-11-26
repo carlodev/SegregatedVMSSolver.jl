@@ -18,12 +18,10 @@ include(joinpath("..","..","case_test.jl"))
 function test_initialconditions(rank_partition, distribute, D)
     parts  = distribute(LinearIndices((prod(rank_partition),)))
     
-    params = Dict{Symbol,Any}()
-
     TestCase,mesh_file = first(iterate_test_cases(D))
 
     simcase = create_simulation_test(TestCase, D; meshfile = mesh_file)
-    @sunpack order = simcase
+    order = fe_order(simcase)
 
         model = create_model(parts, simcase)
     
@@ -31,28 +29,17 @@ function test_initialconditions(rank_partition, distribute, D)
     
         V, U, P, Q = creation_fe_spaces(simcase, model, boundary_conditions)
 
-        trials = [U, P]
-        tests = [V, Q]
-        
         degree = 4*order
         Ω = Triangulation(model)
         dΩ = Measure(Ω, degree)
     
         
-        new_dict = Dict(:parts=>parts,
-        :U => U,
-        :P => P,
-        :Ω => Ω,
-        :dΩ => dΩ,
-        :degree => degree,
-        :trials => trials, 
-        :tests => tests)
-        merge!(params, new_dict)
+        params = FEProblem(parts, model, U, V, P, Q, Ω, dΩ, degree)
         
         Ut0 = U(0)
         Pt0 = P(0)
       
-        merge!(params, Dict(:Utn => Ut0, :Ptn => Pt0))
+        params.Utn, params.Ptn = Ut0, Pt0
 
         uh0,ph0 = create_initial_conditions(simcase,params)
 

@@ -20,8 +20,8 @@ function solve(simcase::SimulationCase,backend::Function)
         end
 
         printstructure(simcase)
-        params = setup_case(simcase,distribute)
-        solve_case(params,simcase)
+        problem = setup_case(simcase,distribute)
+        solve_case(problem,simcase)
     end
 
 return true
@@ -29,9 +29,15 @@ return true
 end
 
 
+"""
+    setup_case(simcase::SimulationCase, distribute) -> FEProblem
+
+Build the discrete problem of `simcase`: parts, model, FE spaces,
+triangulation and measure.
+"""
 function setup_case(simcase::SimulationCase,distribute)
-    params = Dict{Symbol,Any}()
-    @sunpack rank_partition,order = simcase
+    (; rank_partition) = mesh_params(simcase)
+    order = fe_order(simcase)
 
     parts  = distribute(LinearIndices((prod(rank_partition),)))
 
@@ -47,26 +53,11 @@ function setup_case(simcase::SimulationCase,distribute)
     @info "FE Spaces Created"
     record_memory!("FE spaces")
 
-    trials = [U, P]
-    tests = [V, Q]
-    
     degree = 2*order
     Ω = Triangulation(model)
     dΩ = Measure(Ω, degree)
 
-    
-    new_dict = Dict(:parts=>parts, :model=>model,
-    :U=>U,:V=>V,:P=>P,:Q=>Q,
-    :Ω => Ω,
-    :dΩ => dΩ,
-    :degree => degree,
-    :trials => trials, 
-    :tests => tests)
-    merge!(params, new_dict)
-    
-    return params
-
-
+    return FEProblem(parts, model, U, V, P, Q, Ω, dΩ, degree)
 end
 
 

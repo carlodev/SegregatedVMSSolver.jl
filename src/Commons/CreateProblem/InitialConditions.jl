@@ -3,10 +3,11 @@
 
 It creates the initial conditions for velocity and pressure. If `restart` is `true` then the velocity and the pressure field are interpoled on the specified DataFrame.  
 """
-function create_initial_conditions(simcase::VelocityBoundaryCase, params::Dict{Symbol,Any})
-    @unpack Utn, Ptn = params ## initial fields
+function create_initial_conditions(simcase::VelocityBoundaryCase, problem::FEProblem)
+    (; Utn, Ptn) = problem ## initial fields
 
-    @sunpack restart,D,t0, u0 = simcase
+    (; restart, u0) = initial_params(simcase)
+    D = space_dim(simcase)
 
     Ut0 = Utn
     Pt0 = Ptn
@@ -16,7 +17,7 @@ function create_initial_conditions(simcase::VelocityBoundaryCase, params::Dict{S
     ph0 = interpolate(0.0, Pt0)
 
     if restart
-        @sunpack restartfile =simcase
+        (; restartfile) = initial_params(simcase)
         restart_df = DataFrame(CSV.File(restartfile))
         tree, s, = create_search_tree(restart_df) 
         uh_0 = restart_uh_field(D,s,tree,restart_df)
@@ -26,36 +27,36 @@ function create_initial_conditions(simcase::VelocityBoundaryCase, params::Dict{S
     end
     
     
-    print_initial_conditions((uh0,ph0,uh0,uh0,ph0), simcase,params)
+    print_initial_conditions((uh0,ph0,uh0,uh0,ph0), simcase,problem)
 
     return uh0,ph0
 end
 
 
 #TaylorGreenCase Natural and Periodic
-function create_initial_conditions(simcase::TaylorGreen,params::Dict{Symbol,Any})
-    @unpack U,P = params
+function create_initial_conditions(simcase::TaylorGreen,problem::FEProblem)
+    (; U,P) = problem
     @unpack a_solution = simcase.bc_type
-    @sunpack t0 =  simcase
+    (; t0) = time_params(simcase)
 
     uh0 = interpolate(a_solution[:velocity](t0), U(t0))
     ph0 = interpolate(a_solution[:pressure](t0), P(t0))
-    print_initial_conditions((uh0,ph0), simcase,params)
+    print_initial_conditions((uh0,ph0), simcase,problem)
     return uh0,ph0
 end
 
 
 
-function print_initial_conditions(fields, simcase::SimulationCase,params::Dict{Symbol,Any})
+function print_initial_conditions(fields, simcase::SimulationCase,problem::FEProblem)
     if simcase.simulationp.exportp.printinitial
       case = typeof(simcase)
-      @unpack Ω = params
-      @sunpack order = simcase
+      (; Ω) = problem
+      order = fe_order(simcase)
       dir = "Initial_Conditions"
       mkpath(dir)
       save_path = joinpath("Initial_Conditions","InitialCondition_$(case)_.vtu")
       
       
-      writesolution(simcase, params, order, save_path,0.0, fields,fields)
+      writesolution(simcase, problem, order, save_path,0.0, fields,fields)
     end
 end

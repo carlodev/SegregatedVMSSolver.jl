@@ -35,8 +35,8 @@ function tests_common(backend)
   
   mcase = create_simulation_test(TaylorGreen, 2)
   params = SegregatedVMSSolver.setup_case(mcase,distribute)
-  uh = interpolate_everywhere(VectorValue(0.0,0.0), params[:U])
-  ph = interpolate_everywhere(0.0, params[:P](0.0))
+  uh = interpolate_everywhere(VectorValue(0.0,0.0), params.U)
+  ph = interpolate_everywhere(0.0, params.P(0.0))
 
   CreateProblemTests.main(distribute)
   EquationsTests.main(uh, params, mcase)

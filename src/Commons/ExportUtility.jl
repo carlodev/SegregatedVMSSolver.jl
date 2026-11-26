@@ -122,9 +122,9 @@ end
 
 # For each part (aka processors), only non-duplicated nodes indexes are extracted.
 # """
-function get_local_unique_idx(params)
+function get_local_unique_idx(problem)
 
-    @unpack parts, export_tags = params
+    (; parts, export_tags) = problem
     @unpack Γ_ = export_tags
 
     local_unique_idx = []
@@ -181,8 +181,8 @@ function export_nodes_glob(parts, trian, tagname::String, D::Int64)
 end
 
 
-function export_nodes_glob(params::Dict{Symbol,Any}, D::Int64)
-    @unpack parts, export_tags, model = params
+function export_nodes_glob(problem::FEProblem, D::Int64)
+    (; parts, export_tags, model) = problem
     @unpack name_tags, Γ_ = export_tags
 
     global_unique_idx = []
@@ -194,14 +194,14 @@ end
 
 
 # """
-#     export_n_Γ(params::Dict{Symbol,Any}, local_unique_idx, global_unique_idx)
+#     export_n_Γ(problem::FEProblem, local_unique_idx, global_unique_idx)
 
 # Export tangent and normal vectors at the corresponding points.
 # """
-function export_n_Γ(params::Dict{Symbol,Any})
+function export_n_Γ(problem::FEProblem)
     #get unique values in each processor
 
-    @unpack export_tags, parts = params
+    (; export_tags, parts) = problem
 
 
     @unpack name_tags, Γ_, n_Γ_, local_unique_idx_, global_unique_idx_ = export_tags
@@ -231,22 +231,22 @@ function export_n_Γ(params::Dict{Symbol,Any})
 end
 
 
-function export_fields(params, simcase, tt, uh0, ph0)
-    @sunpack export_field, fieldexport = simcase.simulationp.exportp
+function export_fields(problem, simcase, tt, uh0, ph0)
+    (; export_field, fieldexport) = export_params(simcase)
     if export_field
-        export_fields(params::Dict{Symbol,Any}, fieldexport, tt::Float64, uh0, ph0)
+        export_fields(problem::FEProblem, fieldexport, tt::Float64, uh0, ph0)
     end
 end
 
 
 """
-    export_fields(params::Dict{Symbol,Any}, fieldexport::Vector, tt::Float64, uh0, ph0)
+    export_fields(problem::FEProblem, fieldexport::Vector, tt::Float64, uh0, ph0)
 Export pressure and friction (not multiplied by viscosity) - airfoil simulations oriented
 """
-function export_fields(params::Dict{Symbol,Any}, fieldexport::Vector, tt::Float64, uh0, ph0)
+function export_fields(problem::FEProblem, fieldexport::Vector, tt::Float64, uh0, ph0)
     #get unique values in each processor
 
-    @unpack parts, export_tags = params
+    (; parts, export_tags) = problem
     @unpack name_tags, Γ_, n_Γ_, local_unique_idx_, global_unique_idx_ = export_tags
 
     for (name_tag, Γ, n_Γ, local_unique_idx, global_unique_idx, fieldexp) in zip(name_tags, Γ_, n_Γ_, local_unique_idx_, global_unique_idx_, fieldexport)
@@ -312,29 +312,29 @@ function rotation(n::VectorValue{3,Float64})
     return VectorValue(-n2 / l, n1 / l, 0.0)
 end
 
-function initialize_export_nodes(params::Dict{Symbol,Any}, simcase::SimulationCase)
-    @sunpack export_field, name_tags = simcase.simulationp.exportp
-    @sunpack D = simcase
+function initialize_export_nodes(problem::FEProblem, simcase::SimulationCase)
+    (; export_field, name_tags) = export_params(simcase)
+    D = space_dim(simcase)
     if export_field
         mkpath("Results")
         @info "Folder Results created"
         
-        create_export_tags!(params, name_tags)
-        get_local_unique_idx(params)
-        export_nodes_glob(params, D)
-        export_n_Γ(params)
+        create_export_tags!(problem, name_tags)
+        get_local_unique_idx(problem)
+        export_nodes_glob(problem, D)
+        export_n_Γ(problem)
         @info "Nodes Coordinates Exported"
     end
 
 end
 
 """
-    create_export_tags!(params::Dict{Symbol,Any})
+    create_export_tags!(problem::FEProblem)
 
 For each ´name_tags´ it creates the ´export_tags´ dictionary
 """
-function create_export_tags!(params::Dict{Symbol,Any}, name_tags::Vector)
-    @unpack model = params
+function create_export_tags!(problem::FEProblem, name_tags::Vector)
+    (; model) = problem
 
     export_tags = Dict(:name_tags => name_tags)
     Γ = []
@@ -347,7 +347,7 @@ function create_export_tags!(params::Dict{Symbol,Any}, name_tags::Vector)
     end
     export_tags = Dict(:name_tags => name_tags, :Γ_ => Γ, :n_Γ_ => n_Γ)
 
-    merge!(params, Dict(:export_tags => export_tags))
+    problem.export_tags = export_tags
 end
 
 """
@@ -384,32 +384,32 @@ function print_on_request(log_dir::String, parts)
 end
 
 
-function writesolution(params::Dict{Symbol,Any}, simcase::SimulationCase, ntime::Int64, tn::Float64, fields::Tuple, avg_fields::Tuple)
+function writesolution(problem::FEProblem, simcase::SimulationCase, ntime::Int64, tn::Float64, fields::Tuple, avg_fields::Tuple)
     @unpack benchmark, log_dir, vtu_interval = simcase.simulationp.exportp
     nsub = simcase.sprob.method.order
 
     if !benchmark
         on_interval = vtu_interval > 0 && mod(ntime, vtu_interval) == 0
-        if on_interval || print_on_request(log_dir, params[:parts])
+        if on_interval || print_on_request(log_dir, problem.parts)
             save_sim_dir = simcase.simulationp.exportp.save_sim_dir
             case = typeof(simcase)
             save_path = joinpath(save_sim_dir, "$(case)_$(tn)_.vtu")
         
-            writesolution(simcase, params, nsub, save_path, tn, fields,avg_fields)
+            writesolution(simcase, problem, nsub, save_path, tn, fields,avg_fields)
         end
-        compute_enstrophy_ek(simcase, params,fields,tn)
+        compute_enstrophy_ek(simcase, problem,fields,tn)
 
     end
-    compute_error(simcase, params,   tn, fields)
+    compute_error(simcase, problem,   tn, fields)
 
 end
 
 
-function writesolution(simcase, params::Dict{Symbol,Any}, nsub::Int64, save_path::String, tn::Float64, fields::Tuple, avg_fields::Tuple)
+function writesolution(simcase, problem::FEProblem, nsub::Int64, save_path::String, tn::Float64, fields::Tuple, avg_fields::Tuple)
     uh, ph = fields
     uh_avg, ph_avg =avg_fields
     fields_names = simcase.simulationp.exportp.vtu_export
-    @unpack Ω = params
+    (; Ω) = problem
 
     ALLOWED_EXPORTS = ["uh", "ph", "uh_avg", "ph_avg"]
     selected_exports = intersect(fields_names,ALLOWED_EXPORTS)
@@ -436,7 +436,7 @@ function writesolution(simcase, tn::Float64, fields_names, cell_fields::Dict{Str
 end
 
 function writesolution(simcase::TaylorGreen{Periodic}, tn::Float64, fields_names, cell_fields::Dict{String,Any})
-    @sunpack D = simcase
+    D = space_dim(simcase)
 
     if D == 2
         ALLOWED_EXPORTS = ["uh_analytic", "ph_analytic"]
@@ -460,20 +460,20 @@ end
 
 
 """
-    compute_error(params::Dict{Symbol,Any}, simcase::TaylorGreen{Periodic},  tn::Float64, fields::Tuple)
+    compute_error(problem::FEProblem, simcase::TaylorGreen{Periodic},  tn::Float64, fields::Tuple)
 
 Compute L2 error norm for velocity and pressure for TGV2D case. https://doi.org/10.1016/j.enganabound.2020.12.018
 """
-function compute_error(simcase::TaylorGreen{Periodic}, params::Dict{Symbol,Any},   tn::Float64, fields::Tuple)
+function compute_error(simcase::TaylorGreen{Periodic}, problem::FEProblem,   tn::Float64, fields::Tuple)
     uh, ph = fields
-    @unpack U,P,V,Q = params 
+    (; U,P,V,Q) = problem
     uh_analytic = simcase.bc_type.a_solution[:velocity](tn) # Compute analytic velocity at tn
     ph_analytic = simcase.bc_type.a_solution[:pressure](tn) # Compute analytic pressure at tn
 
     uha =interpolate(uh_analytic, U(tn))
     pha = interpolate(ph_analytic, P(tn))
 
-    @unpack dΩ,parts = params
+    (; dΩ,parts) = problem
     eu = uh_analytic - uh    #error velocity 
     ep = ph_analytic - ph #error pressure
 
@@ -525,18 +525,18 @@ function compute_error(simcase::TaylorGreen{Periodic}, params::Dict{Symbol,Any},
     
 end
 
-function compute_error(simcase, params,   tn, fields)
+function compute_error(simcase, problem,   tn, fields)
     
 end
 
 """
-    compute_enstrophy_ek(simcase, params::Dict{Symbol,Any}, fields::Tuple)
+    compute_enstrophy_ek(simcase, problem::FEProblem, fields::Tuple)
 
 Compute enstrophy and Kinetic Energy - not normalized with volume.
 """
-function compute_enstrophy_ek(simcase, params::Dict{Symbol,Any}, fields::Tuple, tn::Float64)
+function compute_enstrophy_ek(simcase, problem::FEProblem, fields::Tuple, tn::Float64)
     uh, _ = fields
-    @unpack dΩ,parts = params
+    (; dΩ,parts) = problem
 
     ALLOWED_EXPORTS = ["Enstrophy", "KineticEnergy"]
     selected_exports = intersect(ALLOWED_EXPORTS, simcase.simulationp.exportp.extra_export)

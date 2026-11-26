@@ -173,46 +173,21 @@ end
 Base.show(io::IO, s::MyStructurePrint) = printstructure(s)
 
 
-function search_field(s::MyStructurePrint, ::Val{f}, flag::Bool, a) where {f}
-    fnames = fieldnames(typeof(s))
-    i = 1
-    while i <= length(fnames) && !flag
-        fn = fnames[i]
+# Accessors of the parameter groups of a case. Unpack fields with property
+# destructuring, e.g. `(; t0, dt, tF) = time_params(simcase)`.
+time_params(simcase::SimulationCase) = simcase.simulationp.timep
+physical_params(simcase::SimulationCase) = simcase.simulationp.physicalp
+turbulence_params(simcase::SimulationCase) = simcase.simulationp.turbulencep
+solver_params(simcase::SimulationCase) = simcase.simulationp.solverp
+export_params(simcase::SimulationCase) = simcase.simulationp.exportp
+initial_params(simcase::SimulationCase) = simcase.simulationp.intialp
+mesh_params(simcase::SimulationCase) = simcase.meshp
 
-        fnfield = getfield(s, fn)
-        fnfield_type = typeof(fnfield) <: MyStructurePrint
+"Space dimension of the case, 2 or 3."
+space_dim(simcase::SimulationCase) = simcase.meshp.D
 
-        if f == fn
-            flag = true
-            a = fnfield
-        elseif fnfield_type
-            flag, a = search_field(fnfield, Val{f}(), flag, a)
-        end
-
-        i = i + 1
-    end
-
-    return flag, a
-end
-
-
-### Macro inspired from @unpack from UnPack.jl package
-macro sunpack(args)
-    args.head != :(=) && error("Expression needs to be of form `a, b = c`")
-    items, suitecase = args.args
-    items = isa(items, Symbol) ? [items] : items.args
-    kd = Vector{Expr}(undef, length(items))
-
-    for (i, key) in enumerate(items)
-        kd[i] = quote
-            flag, val = search_field($suitecase, Val{$(Expr(:quote, key))}(), false, nothing)
-            $key = val
-        end
-
-    end
-    kdblock = Expr(:block, kd...)
-    esc(kdblock)
-end
+"Polynomial order of the velocity and pressure spaces."
+fe_order(simcase::SimulationCase) = simcase.sprob.method.order
 
 
 """

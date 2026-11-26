@@ -15,10 +15,10 @@ using SegregatedVMSSolver.MatrixCreation: allocate_all_matrices_vectors
 function main(u_adv, p0, params, simcase)
 
     @testset "Matrix Creation Tests" begin
-        @unpack trials, tests = params
-        U, P = trials
+        (; U, P) = params
 
-        @sunpack t0, dt, save_sim_dir = simcase
+        (; t0, dt) = time_params(simcase)
+        (; save_sim_dir) = export_params(simcase)
 
 
         Ut0 = U(t0)
@@ -27,7 +27,7 @@ function main(u_adv, p0, params, simcase)
         Ut0_1 = U(t0 + dt)
         Pt0_1 = P(t0 + dt)
 
-        merge!(params, Dict(:Utn => Ut0, :Ptn => Pt0, :Utn1 => Ut0_1, :Ptn1 => Pt0_1))
+        params.Utn, params.Ptn, params.Utn1, params.Ptn1 = Ut0, Pt0, Ut0_1, Pt0_1
 
 
         matrices = initialize_matrices(u_adv, params, simcase)
@@ -35,8 +35,8 @@ function main(u_adv, p0, params, simcase)
         update_all_matrices_vectors!(matrices, u_adv, params, simcase)
         vec = initialize_vectors(matrices, u_adv, p0)
 
-        @test typeof(matrices) <: Tuple
-        @test typeof(vec) <: Tuple
+        @test matrices isa SegregatedMatrices
+        @test vec isa SegregatedVectors
     end
 
 end

@@ -6,18 +6,22 @@ Wrapper for the convective term
 """
 cconv(u, ∇u) = (∇u') ⋅ u
 
-function segregated_equations(u_adv,params::Dict{Symbol,Any},simcase::SimulationCase)
-  @sunpack skew, ν,dt, θ,D, order = simcase
+function segregated_equations(u_adv,problem::FEProblem,simcase::SimulationCase)
+  (; skew) = simcase.sprob
+  (; ν) = physical_params(simcase)
+  (; dt) = time_params(simcase)
+  (; θ) = solver_params(simcase)
+  D, order = space_dim(simcase), fe_order(simcase)
   
   sprob = simcase.sprob
-  @unpack dΩ, Ω = params
+  (; dΩ, Ω) = problem
   @unpack skew = sprob
     
     skewcoeff = skew * 0.5 # ==0 if skew == false
     vms_activation = is_VMS(sprob.method)
     
     visc_term =   0.0 #- ν* compute_Δ(u_adv,D) # compute the laplacian of the previous time step
-    stab_coeff = compute_stab_coeff(simcase,params)
+    stab_coeff = compute_stab_coeff(simcase,problem)
     Tm = momentum_stabilization(u_adv, stab_coeff, simcase)
     Tc = continuity_stabilization(u_adv, stab_coeff, simcase)
   

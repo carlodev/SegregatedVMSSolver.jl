@@ -218,7 +218,7 @@ end
 It prints the model mesh
 """
 function print_model(model,simcase::SimulationCase)
-  @sunpack printmodel = simcase
+  (; printmodel) = export_params(simcase)
   if printmodel
       writevtk(model,"$(typeof(simcase))")
   end

@@ -18,7 +18,7 @@ include("TGV_Periodic.jl")
 function setup_test_case(simcase, distribute)
 
   params = SegregatedVMSSolver.setup_case(simcase, distribute)
-  @test typeof(params)<: Dict
+  @test params isa SegregatedVMSSolver.ParametersDef.FEProblem
 
 end
 

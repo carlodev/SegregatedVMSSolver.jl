@@ -54,14 +54,14 @@ function compute_stab_coeff(coeff_method::TensorFormulation, Ω, D::Int64)
     return TensorStabilization(G, GG, gg)
 end
 
-function compute_stab_coeff(simcase::SimulationCase, params::Dict{Symbol,Any})
+function compute_stab_coeff(simcase::SimulationCase, problem::FEProblem)
     # The coefficients depend on the mesh only: compute them once per run
     # instead of at every matrix update.
-    get!(params, :stab_coeff) do
-        @unpack Ω = params
-        @sunpack D, coeff_method = simcase
-        compute_stab_coeff(coeff_method, Ω, D)
+    if problem.stab_coeff === nothing
+        (; coeff_method) = simcase.sprob
+        problem.stab_coeff = compute_stab_coeff(coeff_method, problem.Ω, space_dim(simcase))
     end
+    return problem.stab_coeff
 end
 
 # ── Momentum stabilization ─────────────────────────────────────────────────────
@@ -100,7 +100,8 @@ function momentum_stabilization(uu, stab_coeff::TensorStabilization, simcase::Si
     @unpack sprob = simcase
     @unpack Ci, dt_limiter = sprob.coeff_method
 
-    @sunpack ν, dt = simcase
+    (; ν) = physical_params(simcase)
+    (; dt) = time_params(simcase)
 
     # Ci is a Vector{Real}: indexing it inside τm would dispatch dynamically
     # at every quadrature point.
@@ -128,7 +129,8 @@ function momentum_stabilization(uu, stab_coeff::ScalarStabilization, simcase::Si
     @unpack sprob = simcase
     @unpack r = sprob.coeff_method
 
-    @sunpack ν, dt = simcase
+    (; ν) = physical_params(simcase)
+    (; dt) = time_params(simcase)
 
     function τsu(u, h)
         τ₂ = h^2 / (4 * ν)

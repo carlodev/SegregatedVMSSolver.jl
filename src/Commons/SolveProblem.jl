@@ -20,78 +20,34 @@ using SegregatedVMSSolver.Profiling
 export solve_case
 
 
-# ---------------------------------------------------------------------------
-# Indices used to destructure the matrices/vectors tuples in a single place.
-# The tuples are kept (rather than introducing a struct) to minimise the
-# blast radius of the refactor. If/when a struct is introduced, only these
-# helpers need to change.
-# ---------------------------------------------------------------------------
+function initialize_solve(simcase::SimulationCase, problem::FEProblem)
+    (; U, P) = problem
 
-@inline function _unpack_matrices(matrices::Tuple)
-    (
-        Tuu=matrices[1],   # nothing: Tuu is assembled into ML's storage
-
-        Tpu=matrices[2],
-        Auu=matrices[3],
-        Aup=matrices[4],
-        Apu=matrices[5],
-        App=matrices[6],
-        ML=matrices[7],
-        inv_ML=matrices[8],
-        S=matrices[9],
-        Vec_Auu=matrices[10],
-        Vec_Aup=matrices[11],
-        Vec_Apu=matrices[12],
-        Vec_App=matrices[13],
-        Vec_Au=matrices[14],
-        Vec_Ap=matrices[15],
-    )
-end
-
-@inline function _unpack_vectors(vectors::Tuple)
-    (
-        pm=vectors[1],
-        um=vectors[2],
-        am=vectors[3],
-        sum_pm=vectors[4],
-        Δa_star=vectors[5],
-        Δpm1=vectors[6],
-        Δa=vectors[7],
-        b1=vectors[8],
-        b2=vectors[9],
-        ũ_vector=vectors[10],
-    )
-end
-
-
-function initialize_solve(simcase::SimulationCase, params::Dict{Symbol,Any})
-    @unpack trials, tests = params
-    U, P = trials
-
-    @sunpack t0, dt, save_sim_dir = simcase
+    (; t0, dt) = time_params(simcase)
+    (; save_sim_dir) = export_params(simcase)
 
     Ut0 = U(t0)
     Pt0 = P(t0)
     Ut0_1 = U(t0 + dt)
     Pt0_1 = P(t0 + dt)
 
-    merge!(params, Dict(:Utn => Ut0, :Ptn => Pt0, :Utn1 => Ut0_1, :Ptn1 => Pt0_1))
+    problem.Utn, problem.Ptn, problem.Utn1, problem.Ptn1 = Ut0, Pt0, Ut0_1, Pt0_1
 
-    uh0, ph0 = create_initial_conditions(simcase, params)
+    uh0, ph0 = create_initial_conditions(simcase, problem)
     @info "Initial Conditions Created"
     record_memory!("initial conditions")
 
-    matrices = initialize_matrices(uh0, params, simcase)
+    matrices = initialize_matrices(uh0, problem, simcase)
     vectors = initialize_vectors(matrices, uh0, ph0)
     record_memory!("vectors")
 
-    initialize_export_nodes(params, simcase)
+    initialize_export_nodes(problem, simcase)
     mkpath(save_sim_dir)
     record_memory!("export nodes")
 
-    uh_avg = FEFunction(Ut0, vectors[2])
+    uh_avg = FEFunction(Ut0, vectors.um)
     set_zeros!(uh_avg.fields)
-    ph_avg = FEFunction(Pt0, vectors[1])
+    ph_avg = FEFunction(Pt0, vectors.pm)
     set_zeros!(ph_avg.fields)
 
     return matrices, vectors, (uh_avg, ph_avg)
@@ -99,32 +55,31 @@ end
 
 
 """
-    solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
+    solve_case(problem::FEProblem, simcase::SimulationCase)
 
 It solves iteratively the velocity and pressure system using the LS-VMS
 segregated scheme described in equations (27) and (30) of the paper.
-It returns the `matrices` and `vectors` tuples at the final time.
+It returns the `SegregatedMatrices` and `SegregatedVectors` at the final time.
 """
-function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
-    @unpack trials, tests = params
-    U, P = trials
+function solve_case(problem::FEProblem, simcase::SimulationCase)
+    (; U, P) = problem
 
-    @sunpack t0, dt, tF = simcase.simulationp.timep
-    @sunpack petsc_options, matrix_freq_update, M,
-    a_err_threshold, θ, Number_Skip_Expansion, petsc_gc_interval = simcase.simulationp.solverp
+    (; t0, dt, tF) = time_params(simcase)
+    (; petsc_options, matrix_freq_update, M,
+    a_err_threshold, θ, Number_Skip_Expansion, petsc_gc_interval) = solver_params(simcase)
 
     time_step = collect(t0+dt:dt:tF)
 
     @timeit TIMER "initialize" begin
-        matrices, vectors, (uh_avg, ph_avg) = initialize_solve(simcase, params)
+        matrices, vectors, (uh_avg, ph_avg) = initialize_solve(simcase, problem)
     end
-    @unpack Utn, Utn1, Ptn, Ptn1 = params
+    (; Utn, Utn1, Ptn, Ptn1) = problem
 
     GridapPETSc.with(args=split(petsc_options)) do
         any(kw -> occursin(kw, petsc_options), ["cuda", "aijcusparse"]) && run(`nvidia-smi`)
 
-        M_ = _unpack_matrices(matrices)
-        V_ = _unpack_vectors(vectors)
+        M_ = matrices
+        V_ = vectors
 
         @timeit TIMER "PETSc initial setup" begin
             ns1 = create_PETSc_setup(M_.ML, vel_kspsetup)
@@ -147,7 +102,7 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
                 if matrix_update
                     n_updates += 1
                     @info "updating matrices, vectors and PETSc setup"
-                    @timeit TIMER "matrix assembly" @time update_all_matrices_vectors!(matrices, uh_tn_updt, params, simcase)
+                    @timeit TIMER "matrix assembly" @time update_all_matrices_vectors!(matrices, uh_tn_updt, problem, simcase)
                     n_updates <= 2 && record_memory!("update $n_updates: matrix assembly")
                     @timeit TIMER "PETSc numerical setup" @time begin
                         @timeit TIMER "velocity" numerical_setup!(ns1, M_.ML)
@@ -233,8 +188,8 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
                     Utn1 = U(tn + dt)
                     Ptn = Ptn1
                     Ptn1 = P(tn + dt)
-                    params[:Ptn1] = Ptn1
-                    params[:Utn1] = Utn1
+                    problem.Ptn1 = Ptn1
+                    problem.Utn1 = Utn1
 
                     uh_tn_updt = FEFunction(Utn1, V_.um)
                     if ntime > Number_Skip_Expansion
@@ -249,8 +204,8 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
                     uh_avg = update_time_average(uh_tn, uh_avg, Utn, tn, ntime, time_step, simcase.simulationp.timep)
                     ph_avg = update_time_average(ph_tn, ph_avg, Ptn, tn, ntime, time_step, simcase.simulationp.timep)
 
-                    writesolution(params, simcase, ntime, tn, (uh_tn, ph_tn), (uh_avg, ph_avg))
-                    export_fields(params, simcase, tn, uh_tn, ph_tn)
+                    writesolution(problem, simcase, ntime, tn, (uh_tn, ph_tn), (uh_avg, ph_avg))
+                    export_fields(problem, simcase, tn, uh_tn, ph_tn)
                 end
             end
 
@@ -298,17 +253,12 @@ function _assemble_velocity_rhs!(b1, M_, um, pm, am, sum_pm, dt::Float64, θ::Fl
     return b1
 end
 
-function solve_velocity!(ns1, M_::NamedTuple, V_::NamedTuple, dt::Float64, θ::Float64)
+function solve_velocity!(ns1, M_::SegregatedMatrices, V_::SegregatedVectors, dt::Float64, θ::Float64)
     @timeit TIMER "velocity RHS" _assemble_velocity_rhs!(V_.b1, M_, V_.um, V_.pm, V_.am, V_.sum_pm, dt, θ)
     @info "solving velocity"
     x = @timeit TIMER "velocity solve" @time solve!(V_.Δa_star, ns1, V_.b1)
     profiling_enabled() && record_krylov_iterations!(:velocity, krylov_iterations(ns1))
     return x
-end
-
-# Backwards-compatible signature that takes the raw tuples.
-function solve_velocity!(ns1, matrices::Tuple, vectors::Tuple, dt::Float64, θ::Float64)
-    solve_velocity!(ns1, _unpack_matrices(matrices), _unpack_vectors(vectors), dt, θ)
 end
 
 
@@ -342,7 +292,7 @@ function _assemble_pressure_rhs!(b2, M_, um, pm, am, Δa_star, dt::Float64)
 end
 
 
-function solve_pressure!(ns2, M_::NamedTuple, V_::NamedTuple, dt::Float64)
+function solve_pressure!(ns2, M_::SegregatedMatrices, V_::SegregatedVectors, dt::Float64)
     @timeit TIMER "pressure RHS" _assemble_pressure_rhs!(V_.b2, M_, V_.um, V_.pm, V_.am, V_.Δa_star, dt)
     @info "solving pressure"
     x = @timeit TIMER "pressure solve" @time solve!(V_.Δpm1, ns2, V_.b2)
@@ -350,10 +300,5 @@ function solve_pressure!(ns2, M_::NamedTuple, V_::NamedTuple, dt::Float64)
     return x
 end
 
-# Backwards-compatible signature. θ is accepted for API stability but unused:
-# the pressure RHS in eq. (30) does not depend on θ.
-function solve_pressure!(ns2, matrices::Tuple, vectors::Tuple, dt::Float64, θ::Float64=1.0)
-    solve_pressure!(ns2, _unpack_matrices(matrices), _unpack_vectors(vectors), dt)
-end
 
 end # module
