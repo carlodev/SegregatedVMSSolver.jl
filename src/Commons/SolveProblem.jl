@@ -15,6 +15,7 @@ using SegregatedVMSSolver.MatrixCreation
 using SegregatedVMSSolver.VectorsOperations
 using SegregatedVMSSolver.ExportUtility
 using SegregatedVMSSolver.Interfaces
+using SegregatedVMSSolver.Profiling
 
 export solve_case
 
@@ -77,12 +78,15 @@ function initialize_solve(simcase::SimulationCase, params::Dict{Symbol,Any})
 
     uh0, ph0 = create_initial_conditions(simcase, params)
     @info "Initial Conditions Created"
+    record_memory!("initial conditions")
 
     matrices = initialize_matrices(uh0, params, simcase)
     vectors = initialize_vectors(matrices, uh0, ph0)
+    record_memory!("vectors")
 
     initialize_export_nodes(params, simcase)
     mkpath(save_sim_dir)
+    record_memory!("export nodes")
 
     uh_avg = FEFunction(Ut0, vectors[2])
     set_zeros!(uh_avg.fields)
@@ -98,6 +102,7 @@ end
 
 It solves iteratively the velocity and pressure system using the LS-VMS
 segregated scheme described in equations (27) and (30) of the paper.
+It returns the `matrices` and `vectors` tuples at the final time.
 """
 function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
     @unpack trials, tests = params
@@ -109,7 +114,9 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
 
     time_step = collect(t0+dt:dt:tF)
 
-    matrices, vectors, (uh_avg, ph_avg) = initialize_solve(simcase, params)
+    @timeit TIMER "initialize" begin
+        matrices, vectors, (uh_avg, ph_avg) = initialize_solve(simcase, params)
+    end
     @unpack Utn, Utn1, Ptn, Ptn1 = params
 
     GridapPETSc.with(args=split(petsc_options)) do
@@ -118,108 +125,132 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
         M_ = _unpack_matrices(matrices)
         V_ = _unpack_vectors(vectors)
 
-        ns1 = create_PETSc_setup(M_.ML, vel_kspsetup)
-        ns2 = create_PETSc_setup(M_.S, pres_kspsetup)
+        @timeit TIMER "PETSc initial setup" begin
+            ns1 = create_PETSc_setup(M_.ML, vel_kspsetup)
+            ns2 = create_PETSc_setup(M_.S, pres_kspsetup)
+        end
+        record_memory!("PETSc initial setup")
 
         uh_tn_updt = FEFunction(Utn, V_.um)
+        n_updates = 0
 
         for (ntime, tn) in enumerate(time_step)
-            @info "outer iteration $ntime, t = $tn"
+            step_start = time_ns()
+            matrix_update = mod(ntime, matrix_freq_update) == 0
 
-            if mod(ntime, matrix_freq_update) == 0
-                @info "updating matrices, vectors and PETSc setup"
-                @time update_all_matrices_vectors!(matrices, uh_tn_updt, params, simcase)
-                @time begin
-                    numerical_setup!(ns1, M_.ML)
-                    numerical_setup!(ns2, M_.S)
+            @timeit TIMER "time step" begin
+                @info "outer iteration $ntime, t = $tn"
+
+                if matrix_update
+                    n_updates += 1
+                    @info "updating matrices, vectors and PETSc setup"
+                    @timeit TIMER "matrix assembly" @time update_all_matrices_vectors!(matrices, uh_tn_updt, params, simcase)
+                    n_updates <= 2 && record_memory!("update $n_updates: matrix assembly")
+                    @timeit TIMER "PETSc numerical setup" @time begin
+                        @timeit TIMER "velocity" numerical_setup!(ns1, M_.ML)
+                        @timeit TIMER "pressure" numerical_setup!(ns2, M_.S)
+                    end
+                    n_updates <= 2 && record_memory!("update $n_updates: PETSc setup")
+                end
+
+                time_solve = @elapsed @timeit TIMER "inner iterations" begin
+                    fill!(V_.am, 0.0)
+                    fill!(V_.sum_pm, 0.0)
+
+                    m = 0
+                    norm_Δa0 = 10.0
+                    norm_Δp0 = 10.0
+                    err_norm_Δa0 = 1.0
+                    err_norm_Δp0 = 1.0
+
+                    while (m <= M) && (err_norm_Δa0 < a_err_threshold)
+                        fill!(V_.Δpm1, 0.0)
+                        fill!(V_.Δa_star, 0.0)
+
+                        solve_velocity!(ns1, M_, V_, dt, θ)
+                        solve_pressure!(ns2, M_, V_, dt)
+
+                        @timeit TIMER "velocity/pressure update" begin
+                            Δpm1 = GridapDistributed.change_ghost(V_.Δpm1, M_.Aup)
+
+                            # Δa = Δa* - θ * inv(ML) * (Aup * Δpm1)
+                            mul!(V_.Δa, M_.Aup, Δpm1)
+                            Δa_cg = GridapDistributed.change_ghost(V_.Δa, M_.ML)
+                            map(own_values(Δa_cg), own_values(V_.Δa_star), own_values(M_.inv_ML)) do da, da_star, iml
+                                @. da = da_star - θ * iml * da
+                            end
+                            # update velocity
+                            map(own_values(V_.um), own_values(Δa_cg)) do u, da
+                                @. u = u + dt * da
+                            end
+
+                            # update pressure
+                            V_.pm .+= Δpm1
+
+                            if m == 0
+                                copy!(V_.sum_pm, Δpm1)
+
+                                map(own_values(V_.am), own_values(Δa_cg)) do a, da
+                                    @. a = da
+                                end
+
+                                norm_Δa0 = pvnorm(Δa_cg)
+                                norm_Δp0 = pvnorm(Δpm1)
+                            else
+                                V_.sum_pm .+= Δpm1
+                                map(own_values(V_.am), own_values(Δa_cg)) do a, da
+                                    @. a = a + da
+                                end
+                            end
+
+                            err_norm_Δa0 = norm_Δa0 / pvnorm(Δa_cg)
+                            err_norm_Δp0 = norm_Δp0 / pvnorm(Δpm1)
+                        end
+
+                        evaluate_convergence(err_norm_Δa0, "velocity")
+                        evaluate_convergence(err_norm_Δp0, "pressure")
+
+                        m += 1
+                    end
+                end
+
+                @info "solution time at t = $tn : $time_solve s"
+                @timeit TIMER "PETSc cleanup" @time GridapPETSc.GridapPETSc.gridap_petsc_gc()
+
+                @timeit TIMER "FE functions update" begin
+                    update_ũ_vector!(V_.ũ_vector, V_.um)
+
+                    Utn = Utn1
+                    Utn1 = U(tn + dt)
+                    Ptn = Ptn1
+                    Ptn1 = P(tn + dt)
+                    params[:Ptn1] = Ptn1
+                    params[:Utn1] = Utn1
+
+                    uh_tn_updt = FEFunction(Utn1, V_.um)
+                    if ntime > Number_Skip_Expansion
+                        uh_tn_updt = FEFunction(Utn1, update_ũ(V_.ũ_vector))
+                    end
+
+                    uh_tn = FEFunction(Utn, V_.um)
+                    ph_tn = FEFunction(Ptn, V_.pm)
+                end
+
+                @timeit TIMER "output" begin
+                    uh_avg = update_time_average(uh_tn, uh_avg, Utn, tn, ntime, time_step, simcase.simulationp.timep)
+                    ph_avg = update_time_average(ph_tn, ph_avg, Ptn, tn, ntime, time_step, simcase.simulationp.timep)
+
+                    writesolution(params, simcase, ntime, tn, (uh_tn, ph_tn), (uh_avg, ph_avg))
+                    export_fields(params, simcase, tn, uh_tn, ph_tn)
                 end
             end
 
-            time_solve = @elapsed begin
-                fill!(V_.am, 0.0)
-                fill!(V_.sum_pm, 0.0)
-
-                m = 0
-                norm_Δa0 = 10.0
-                norm_Δp0 = 10.0
-                err_norm_Δa0 = 1.0
-                err_norm_Δp0 = 1.0
-
-                while (m <= M) && (err_norm_Δa0 < a_err_threshold)
-                    fill!(V_.Δpm1, 0.0)
-                    fill!(V_.Δa_star, 0.0)
-
-                    solve_velocity!(ns1, M_, V_, dt, θ)
-                    solve_pressure!(ns2, M_, V_, dt)
-
-                    Δpm1 = GridapDistributed.change_ghost(V_.Δpm1, M_.Aup)
-
-                    # Δa = Δa* - θ * inv(ML) * (Aup * Δpm1)
-                    mul!(V_.Δa, M_.Aup, Δpm1)
-                    Δa_cg = GridapDistributed.change_ghost(V_.Δa, M_.ML)
-                    map(own_values(Δa_cg), own_values(V_.Δa_star), own_values(M_.inv_ML)) do da, da_star, iml
-                        @. da = da_star - θ * iml * da
-                    end
-                    # update velocity
-                    map(own_values(V_.um), own_values(Δa_cg)) do u, da
-                        @. u = u + dt * da
-                    end
-
-                    # update pressure
-                    V_.pm .+= Δpm1
-
-                    if m == 0
-                        copy!(V_.sum_pm, Δpm1)
-
-                        map(own_values(V_.am), own_values(Δa_cg)) do a, da
-                            @. a = da
-                        end
-
-                        norm_Δa0 = pvnorm(Δa_cg)
-                        norm_Δp0 = pvnorm(Δpm1)
-                    else
-                        V_.sum_pm .+= Δpm1
-                        map(own_values(V_.am), own_values(Δa_cg)) do a, da
-                            @. a = a + da
-                        end
-                    end
-
-                    err_norm_Δa0 = norm_Δa0 / pvnorm(Δa_cg)
-                    err_norm_Δp0 = norm_Δp0 / pvnorm(Δpm1)
-
-                    evaluate_convergence(err_norm_Δa0, "velocity")
-                    evaluate_convergence(err_norm_Δp0, "pressure")
-
-                    m += 1
-                end
-            end
-
-            @info "solution time at t = $tn : $time_solve s"
-            @time GridapPETSc.GridapPETSc.gridap_petsc_gc()
-
-            update_ũ_vector!(V_.ũ_vector, V_.um)
-
-            Utn = Utn1
-            Utn1 = U(tn + dt)
-            Ptn = Ptn1
-            Ptn1 = P(tn + dt)
-            params[:Ptn1] = Ptn1
-            params[:Utn1] = Utn1
-
-            uh_tn_updt = FEFunction(Utn1, V_.um)
-            if ntime > Number_Skip_Expansion
-                uh_tn_updt = FEFunction(Utn1, update_ũ(V_.ũ_vector))
-            end
-
-            uh_tn = FEFunction(Utn, V_.um)
-            ph_tn = FEFunction(Ptn, V_.pm)
-
-            uh_avg = update_time_average(uh_tn, uh_avg, Utn, tn, ntime, time_step, simcase.simulationp.timep)
-            ph_avg = update_time_average(ph_tn, ph_avg, Ptn, tn, ntime, time_step, simcase.simulationp.timep)
-
-            writesolution(params, simcase, ntime, tn, (uh_tn, ph_tn), (uh_avg, ph_avg))
-            export_fields(params, simcase, tn, uh_tn, ph_tn)
+            profiling_enabled() && record_time_step!(ntime, tn, (time_ns() - step_start) / 1e9, matrix_update, m,
+                GridapPETSc._NREFS[])
         end
+        record_memory!("end of time loop")
+
+        return matrices, vectors
     end
 end
 
@@ -259,9 +290,11 @@ function _assemble_velocity_rhs!(b1, M_, um, pm, am, sum_pm, dt::Float64, θ::Fl
 end
 
 function solve_velocity!(ns1, M_::NamedTuple, V_::NamedTuple, dt::Float64, θ::Float64)
-    _assemble_velocity_rhs!(V_.b1, M_, V_.um, V_.pm, V_.am, V_.sum_pm, dt, θ)
+    @timeit TIMER "velocity RHS" _assemble_velocity_rhs!(V_.b1, M_, V_.um, V_.pm, V_.am, V_.sum_pm, dt, θ)
     @info "solving velocity"
-    @time solve!(V_.Δa_star, ns1, V_.b1)
+    x = @timeit TIMER "velocity solve" @time solve!(V_.Δa_star, ns1, V_.b1)
+    profiling_enabled() && record_krylov_iterations!(:velocity, krylov_iterations(ns1))
+    return x
 end
 
 # Backwards-compatible signature that takes the raw tuples.
@@ -301,9 +334,11 @@ end
 
 
 function solve_pressure!(ns2, M_::NamedTuple, V_::NamedTuple, dt::Float64)
-    _assemble_pressure_rhs!(V_.b2, M_, V_.um, V_.pm, V_.am, V_.Δa_star, dt)
+    @timeit TIMER "pressure RHS" _assemble_pressure_rhs!(V_.b2, M_, V_.um, V_.pm, V_.am, V_.Δa_star, dt)
     @info "solving pressure"
-    @time solve!(V_.Δpm1, ns2, V_.b2)
+    x = @timeit TIMER "pressure solve" @time solve!(V_.Δpm1, ns2, V_.b2)
+    profiling_enabled() && record_krylov_iterations!(:pressure, krylov_iterations(ns2))
+    return x
 end
 
 # Backwards-compatible signature. θ is accepted for API stability but unused:

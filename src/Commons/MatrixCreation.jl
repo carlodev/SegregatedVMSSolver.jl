@@ -12,6 +12,7 @@ using Gridap.Arrays
 using SegregatedVMSSolver.ParametersDef
 using SegregatedVMSSolver.Equations
 using SegregatedVMSSolver.VectorsOperations
+using SegregatedVMSSolver.Profiling
 
 export initialize_vectors
 export initialize_matrices
@@ -88,6 +89,7 @@ function initialize_matrices(u_adv, params, simcase)
     @info "filling matrices and vectors with values"
     @time update_all_matrices_vectors!(matrices, u_adv, params, simcase)
     @info "matrices and vectors updated"
+    record_memory!("matrices filled")
 
     return matrices
 end
@@ -100,15 +102,23 @@ function allocate_all_matrices_vectors(u_adv, params, simcase)
     V, Q = tests
 
     Mat_Tuu = allocate_matrix(Tuu, rhs, Utn1, V)
+    record_memory!("allocate Tuu")
     Mat_Tpu = allocate_matrix(Tpu, rhs, Utn1, Q)
+    record_memory!("allocate Tpu")
 
     Mat_Auu, Vec_Auu = allocate_matrix_and_vector(Auu, rhs, Utn1, V)
+    record_memory!("allocate Auu")
     Mat_Aup, Vec_Aup = allocate_matrix_and_vector(Aup, rhs, Ptn1, V)
+    record_memory!("allocate Aup")
     Mat_Apu, Vec_Apu = allocate_matrix_and_vector(Apu, rhs, Utn1, Q)
+    record_memory!("allocate Apu")
     Mat_App, Vec_App = allocate_matrix_and_vector(App, rhs, Ptn1, Q)
+    record_memory!("allocate App")
 
     Mat_ML = allocate_matrix(ML, rhs, Utn1, V)
+    record_memory!("allocate ML")
     Mat_S  = allocate_matrix(S,  rhs, Ptn1, Q)
+    record_memory!("allocate S")
 
     Mat_inv_ML = allocate_Mat_inv_ML(Mat_ML)
     Vec_Ap     = Vec_Apu + Vec_App
@@ -146,20 +156,22 @@ function update_all_matrices_vectors!(matrices::Tuple, u_adv, params, simcase)
     @unpack Utn1, Ptn1, tests = params
     V, Q = tests
 
-    Tuu, Tpu, Auu, Aup, Apu, App, ML, S, _ = segregated_equations(u_adv, params, simcase)
+    @timeit TIMER "weak forms" begin
+        Tuu, Tpu, Auu, Aup, Apu, App, ML, S, _ = segregated_equations(u_adv, params, simcase)
+    end
 
-    update_matrix!(Tuu, Mat_Tuu, Utn1, V)
-    update_matrix!(Tpu, Mat_Tpu, Utn1, Q)
+    @timeit TIMER "Tuu" update_matrix!(Tuu, Mat_Tuu, Utn1, V)
+    @timeit TIMER "Tpu" update_matrix!(Tpu, Mat_Tpu, Utn1, Q)
 
-    update_matrix_vector!(Auu, Mat_Auu, Vec_Auu, Utn1, V)
-    update_matrix_vector!(Aup, Mat_Aup, Vec_Aup, Ptn1, V)
-    update_matrix_vector!(Apu, Mat_Apu, Vec_Apu, Utn1, Q)
-    update_matrix_vector!(App, Mat_App, Vec_App, Ptn1, Q)
+    @timeit TIMER "Auu" update_matrix_vector!(Auu, Mat_Auu, Vec_Auu, Utn1, V)
+    @timeit TIMER "Aup" update_matrix_vector!(Aup, Mat_Aup, Vec_Aup, Ptn1, V)
+    @timeit TIMER "Apu" update_matrix_vector!(Apu, Mat_Apu, Vec_Apu, Utn1, Q)
+    @timeit TIMER "App" update_matrix_vector!(App, Mat_App, Vec_App, Ptn1, Q)
 
-    update_matrix!(ML, Mat_ML, Utn1, V)
-    update_matrix!(S,  Mat_S,  Ptn1, Q)
+    @timeit TIMER "ML" update_matrix!(ML, Mat_ML, Utn1, V)
+    @timeit TIMER "S" update_matrix!(S,  Mat_S,  Ptn1, Q)
 
-    inv_lump_vel_mass!(Mat_inv_ML, Mat_ML)
+    @timeit TIMER "lumped ML inverse" inv_lump_vel_mass!(Mat_inv_ML, Mat_ML)
 
     # In-place combination, no temporary PVector created.
     @. Vec_Ap = Vec_Apu + Vec_App

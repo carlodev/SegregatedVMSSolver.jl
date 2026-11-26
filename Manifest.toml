@@ -2,7 +2,7 @@
 
 julia_version = "1.12.5"
 manifest_format = "2.0"
-project_hash = "d8d9566dcba9340269aa6bca4b40577ee9d65168"
+project_hash = "512f146ab3aa59c77481e2ad2a61f100bf20d5bc"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "f7304359109c768cf32dc5fa2d371565bb63b68a"
@@ -444,6 +444,11 @@ deps = ["Artifacts", "JLLWrappers", "Libdl"]
 git-tree-sha1 = "27af30de8b5445644e8ffe3bcb0d72049c089cf1"
 uuid = "2e619515-83b5-522b-bb60-26c02a35a201"
 version = "2.7.3+0"
+
+[[deps.ExprTools]]
+git-tree-sha1 = "d2e49e7efd29719d6f28b891b0e0e159daa9d2b4"
+uuid = "e2ba6199-217a-4e67-a87a-7c52f15ade04"
+version = "0.1.11"
 
 [[deps.EzXML]]
 deps = ["Printf", "XML2_jll"]
@@ -1248,7 +1253,7 @@ uuid = "7e506255-f358-4e82-b7e4-beb19740aa63"
 version = "1.6.0"
 
 [[deps.SegregatedVMSSolver]]
-deps = ["CSV", "DataFrames", "DataInterpolations", "DelimitedFiles", "FFTW", "FileIO", "FillArrays", "Gridap", "GridapDistributed", "GridapGmsh", "GridapPETSc", "LinearAlgebra", "MPI", "NearestNeighbors", "Parameters", "PartitionedArrays", "Pkg", "Random", "Revise", "ScatteredInterpolation", "SparseArrays", "Statistics", "SyntheticEddyMethod", "Test", "Trapz", "UnPack"]
+deps = ["CSV", "DataFrames", "DataInterpolations", "DelimitedFiles", "FFTW", "FileIO", "FillArrays", "Gridap", "GridapDistributed", "GridapGmsh", "GridapPETSc", "LinearAlgebra", "MPI", "NearestNeighbors", "Parameters", "PartitionedArrays", "Pkg", "Random", "Revise", "ScatteredInterpolation", "SparseArrays", "Statistics", "SyntheticEddyMethod", "Test", "TimerOutputs", "Trapz", "UnPack"]
 path = "."
 uuid = "90220dfc-fac3-4908-b895-51c1a1f4cb85"
 version = "3.0.1"
@@ -1422,6 +1427,18 @@ deps = ["ManualMemory"]
 git-tree-sha1 = "d969183d3d244b6c33796b5ed01ab97328f2db85"
 uuid = "8290d209-cae3-49c0-8002-c8c24d57dab5"
 version = "0.5.5"
+
+[[deps.TimerOutputs]]
+deps = ["ExprTools", "Printf"]
+git-tree-sha1 = "3748bd928e68c7c346b52125cf41fff0de6937d0"
+uuid = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
+version = "0.5.29"
+
+    [deps.TimerOutputs.extensions]
+    FlameGraphsExt = "FlameGraphs"
+
+    [deps.TimerOutputs.weakdeps]
+    FlameGraphs = "08572546-2f56-4bcf-ba4e-bab62c3a3f89"
 
 [[deps.TranscodingStreams]]
 git-tree-sha1 = "0c45878dcfdcfa8480052b6ab162cdd138781742"

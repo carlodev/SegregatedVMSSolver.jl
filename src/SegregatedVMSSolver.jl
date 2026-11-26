@@ -2,6 +2,7 @@ module SegregatedVMSSolver
 
 # __precompile__(false)
 
+include(joinpath("Commons","Profiling.jl"))
 include(joinpath("Commons","SolverOptions.jl"))
 include(joinpath("Commons","Interfaces.jl"))
 

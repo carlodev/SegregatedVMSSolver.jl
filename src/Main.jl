@@ -2,6 +2,7 @@ using MPI
 using SegregatedVMSSolver.ParametersDef
 using SegregatedVMSSolver.CreateProblem
 using SegregatedVMSSolver.SolveProblem
+using SegregatedVMSSolver.Profiling: record_memory!
 using PartitionedArrays, Gridap, GridapDistributed
 
 function solve(simcase::SimulationCase,backend::Function)
@@ -36,13 +37,15 @@ function setup_case(simcase::SimulationCase,distribute)
 
     model = create_model(parts, simcase)
     @info "model read completed"
+    record_memory!("model")
 
-    boundary_conditions = create_boundary_conditions(simcase) 
+    boundary_conditions = create_boundary_conditions(simcase)
     @info "boundary conditions created"
 
     V, U, P, Q = creation_fe_spaces(simcase, model, boundary_conditions)
 
     @info "FE Spaces Created"
+    record_memory!("FE spaces")
 
     trials = [U, P]
     tests = [V, Q]

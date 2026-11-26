@@ -9,6 +9,8 @@ using Gridap.Algebra
 using MPI
 import GridapPETSc:PETScLinearSolverNS
 
+using SegregatedVMSSolver.Profiling
+
 
 export vel_kspsetup
 export pres_kspsetup
@@ -16,6 +18,7 @@ export petsc_options_default
 export petsc_options
 export create_PETSc_setup
 export petsc_options_airfoil
+export krylov_iterations
 
 
 function vel_kspsetup(ksp)
@@ -74,12 +77,24 @@ end
 function Algebra.numerical_setup!(vmsns::VMSPETScNS,A::AbstractMatrix)
   ns = vmsns.ns
   ns.A = A
-  println("convert")
-  @time ns.B = convert(PETScMatrix,A)
+  @timeit TIMER "convert to PETSc" @time ns.B = convert(PETScMatrix,A)
   @check_error_code PETSC.KSPSetOperators(ns.ksp[],ns.B.mat[],ns.B.mat[])
-  
-  # @time @check_error_code PETSC.KSPSetUp(ns.ksp[])
+
+  # Set up the preconditioner here, as GridapPETSc's numerical_setup does,
+  # so that its cost is not hidden inside the next KSPSolve.
+  @timeit TIMER "KSPSetUp" @check_error_code PETSC.KSPSetUp(ns.ksp[])
   return ns
+end
+
+"""
+    krylov_iterations(vmsns::VMSPETScNS)
+
+Number of Krylov iterations performed by the last solve.
+"""
+function krylov_iterations(vmsns::VMSPETScNS)
+  its = Ref{PetscInt}()
+  @check_error_code PETSC.KSPGetIterationNumber(vmsns.ns.ksp[],its)
+  return Int(its[])
 end
 
 function Algebra.solve!(x::PartitionedArrays.PVector,vmsns::VMSPETScNS,b::PartitionedArrays.PVector)
@@ -104,7 +119,7 @@ function Algebra.solve!(x::PETScVector,vmsns::VMSPETScNS,b::AbstractVector)
   ns = vmsns.ns
 
   B = convert(PETScVector,b)
-  solve!(x,ns,B)
+  @timeit TIMER "KSPSolve" solve!(x,ns,B)
   x
   return x
 end
