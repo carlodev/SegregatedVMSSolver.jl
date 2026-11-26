@@ -56,18 +56,19 @@ function restart_uh_field(D::Int64,s::Int64, tree,restart_df::DataFrame)
 end
 
 """
-    restart_ph_field(simcase::VelocityBoundary,tree)
+    restart_ph_field(tree, s::Int64, restart_df::DataFrame)
 
 It provides a suitable function which gives for each point the specified pressure in `restart_file`. It is used as initial condition for restarting a simulation at a specific time step.
+`s` is the dimension of the search tree, as returned by `create_search_tree`: the point is looked up with its first `s` coordinates.
 """
-function restart_ph_field(tree,restart_df::DataFrame)
+function restart_ph_field(tree, s::Int64, restart_df::DataFrame)
 
   @info "Restarting ph0 ..."
-  
+
   init_pres = DataFrames.haskey(restart_df,:ph)
 
   function ph_restart(x)
-    p = [x...][1:2]
+    p = [x...][1:s]
     idx, _ = nn(tree, p)
     ph = restart_df.ph[idx]
     return ph

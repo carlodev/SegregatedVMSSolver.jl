@@ -12,90 +12,75 @@ using NearestNeighbors
 using SegregatedVMSSolver.CreateProblem
 using SegregatedVMSSolver.ParametersDef
 
+const CP = SegregatedVMSSolver.CreateProblem
 
 
-include(joinpath("..","..","case_test.jl")) 
+# Restart of the 2D airfoil from its restart file (models/ and restarts/ are
+# not versioned: skipped when they are missing).
+function test_restart_airfoil(rank_partition, distribute, D)
+    airfoil_mesh_file = joinpath(@__DIR__, "..", "..", "..", "models", "DU89_2D_A1_M.msh")
+    airfoil_restart_file = joinpath(@__DIR__, "..", "..", "..", "restarts", "BL_DU89_2D_A1_M_p.csv")
+    if !(isfile(airfoil_mesh_file) && isfile(airfoil_restart_file))
+        @info "RestartTests: airfoil mesh or restart file missing, test skipped"
+        return true
+    end
 
+    parts = distribute(LinearIndices((prod(rank_partition),)))
 
-function test_restart(rank_partition, distribute, D)
-    parts  = distribute(LinearIndices((prod(rank_partition),)))
-    
-    params = Dict{Symbol,Any}()
-
-
-    t0 =0.0
-    dt = 0.1
-    tF = 1.0
-    Re = 1000
-    airfoil_mesh_file = joinpath(@__DIR__, "..","..","..", "models", "DU89_2D_A1_M.msh")
-    airfoil_restart_file = joinpath(@__DIR__, "..","..","..","restarts", "BL_DU89_2D_A1_M_p.csv")
-
-    sprob = StabilizedProblem()
-    timep = TimeParameters(t0,dt,tF)
-    physicalp = PhysicalParameters(Re=Re)
-    solverp = SolverParameters()
+    timep = TimeParameters(0.0, 0.1, 1.0)
+    physicalp = PhysicalParameters(Re=1000)
     exportp = ExportParameters(printmodel=false)
     intialp = InitialParameters(airfoil_restart_file)
-    meshp= MeshParameters(rank_partition,D,airfoil_mesh_file)
+    meshp = MeshParameters(rank_partition, D, airfoil_mesh_file)
+    simparams = SimulationParameters(timep, physicalp, SolverParameters(), exportp, intialp)
+    simcase = Airfoil(meshp, simparams, StabilizedProblem())
 
-    
-    simparams = SimulationParameters(timep,physicalp,solverp,exportp,intialp)
+    model = create_model(parts, simcase)
+    V, U, P, Q = creation_fe_spaces(simcase, model, create_boundary_conditions(simcase))
 
-    simcase = Airfoil(meshp,simparams,sprob)
-    @sunpack order = simcase
+    restart_df = DataFrame(CSV.File(simcase.simulationp.intialp.restartfile))
+    tree, s = CP.create_search_tree(restart_df)
+    @test tree isa BruteTree
+    @test s == 2
 
-        model = create_model(parts, simcase)
-    
-        boundary_conditions = create_boundary_conditions(simcase) 
-    
-        V, U, P, Q = creation_fe_spaces(simcase, model, boundary_conditions)
+    uh = CP.restart_uh_field(D, s, tree, restart_df)
+    ph = CP.restart_ph_field(tree, s, restart_df)
+    @test uh isa Function
+    @test ph isa Function
 
-
-        trials = [U, P]
-        tests = [V, Q]
-        
-        degree = 4*order
-        Ω = Triangulation(model)
-        dΩ = Measure(Ω, degree)
-    
-        
-        new_dict = Dict(:parts=>parts,
-        :U => U,
-        :P => P,
-        :Ω => Ω,
-        :dΩ => dΩ,
-        :degree => degree,
-        :trials => trials, 
-        :tests => tests)
-        merge!(params, new_dict)
-        
-        @sunpack restartfile,D = simcase
-        restart_df = DataFrame(CSV.File(restartfile))
-
-        tree = SegregatedVMSSolver.CreateProblem.create_search_tree(restart_df)
-        @test typeof(tree)<:BruteTree
-
-        uh = SegregatedVMSSolver.CreateProblem.restart_uh_field(D,tree,restart_df)
-        @test typeof(uh)<:Function
-
-        ph = SegregatedVMSSolver.CreateProblem.restart_ph_field(tree,restart_df)
-        @test typeof(ph)<:Function
-
-
-        return true
-
+    # The restart fields can be interpolated on the FE spaces.
+    @test interpolate(uh, U(0.0)) isa GridapDistributed.DistributedCellField
+    @test interpolate(ph, P(0.0)) isa GridapDistributed.DistributedCellField
+    return true
 end
 
+# A 3D restart file: velocity and pressure must be looked up with the three
+# coordinates of the point.
+function test_restart_3d()
+    df = DataFrame(Points_0=[0.0, 0.0], Points_1=[0.0, 0.0], Points_2=[0.0, 1.0],
+        uh_0=[1.0, 2.0], uh_1=[3.0, 4.0], uh_2=[5.0, 6.0], ph=[7.0, 8.0])
+    tree, s = CP.create_search_tree(df)
+    @test s == 3
+
+    x = VectorValue(0.0, 0.0, 0.9) # nearest to the second point
+    @test CP.restart_uh_field(3, s, tree, df)(x) == VectorValue(2.0, 4.0, 6.0)
+    @test CP.restart_ph_field(tree, s, df)(x) == 8.0
+
+    # A 2D restart file used for a 3D case: looked up in the plane z = 0.
+    df2 = DataFrame(Points_0=[0.0, 1.0], Points_1=[0.0, 0.0], Points_2=[0.0, 0.0],
+        uh_0=[1.0, 2.0], uh_1=[3.0, 4.0], uh_2=[0.0, 0.0], ph=[7.0, 8.0])
+    tree2, s2 = CP.create_search_tree(df2)
+    @test s2 == 2
+    x2 = VectorValue(0.9, 0.0, 0.5)
+    @test CP.restart_uh_field(3, s2, tree2, df2)(x2) == VectorValue(2.0, 4.0, 0.0)
+    @test CP.restart_ph_field(tree2, s2, df2)(x2) == 8.0
+end
 
 
 function main(distribute)
-        D = 2
-        rank_partition = (2, 2)
-        @test test_restart(rank_partition, distribute, D)
+    @test test_restart_airfoil((2, 2), distribute, 2)
+    test_restart_3d()
 end
-
-
-
 
 
 end
