@@ -1,7 +1,6 @@
 module TurbParametersTests
 
 using Test
-using Revise
 using SegregatedVMSSolver
 using Parameters
 using PartitionedArrays
