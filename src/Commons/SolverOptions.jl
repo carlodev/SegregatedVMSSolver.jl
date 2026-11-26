@@ -77,7 +77,11 @@ end
 function Algebra.numerical_setup!(vmsns::VMSPETScNS,A::AbstractMatrix)
   ns = vmsns.ns
   ns.A = A
-  @timeit TIMER "convert to PETSc" @time ns.B = convert(PETScMatrix,A)
+  # The sparsity pattern of A never changes: overwrite the values of the
+  # existing PETSc matrix instead of creating a new one while the old one and
+  # its preconditioner are still alive. PETSc sees a new matrix state, so
+  # KSPSetUp rebuilds the preconditioner as before.
+  @timeit TIMER "copy to PETSc" @time copy!(ns.B, A)
   @check_error_code PETSC.KSPSetOperators(ns.ksp[],ns.B.mat[],ns.B.mat[])
 
   # Set up the preconditioner here, as GridapPETSc's numerical_setup does,
