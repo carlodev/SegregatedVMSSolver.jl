@@ -16,7 +16,7 @@ N = 16
 Re = 1600
 D = 2
 
-backend = with_debug
+backend = with_mpi
 
 rank_partition = (2,2)
 
@@ -30,7 +30,7 @@ sprob = StabilizedProblem(VMS(3))
 timep = TimeParameters(t0=t0, dt=dt, tF=tF)
 
 physicalp = PhysicalParameters(Re=Re, c=vortex_diameter)
-solverp = SolverParameters(matrix_freq_update=1, Number_Skip_Expansion=10e6, M=40,
+solverp = SolverParameters(matrix_freq_update=1, Number_Skip_Expansion=3, M=40,
 petsc_options=solver_options)
 exportp = ExportParameters(printinitial=true, printmodel=true, 
 vtu_export = ["uh","ph","uh_analytic", "ph_analytic"], extra_export=["VelocityError","PressureError"])
@@ -48,7 +48,7 @@ mcase = TaylorGreen(bc_tgv, meshp, simparams, sprob)
 
 
 
-# Create folder and file
+# #Create folder and file
 # mkdir("Log")
 # open("Log/PrintSim.txt", "w") do file
 # end
