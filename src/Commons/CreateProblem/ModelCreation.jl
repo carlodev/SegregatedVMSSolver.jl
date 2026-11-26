@@ -147,15 +147,9 @@ function create_model(parts, meshinfo::CartesianMeshParams, D::Int64, rank_parti
     end
 
     
-    function stretching(x::Point)
-        m = zeros(length(x))
-        m[1] = stretching_y_function(x[1])
-        m[2] = stretching_y_function(x[2])
-        if length(x)>2
-            m[3] = stretching_y_function(x[3])
-        end
-        Point(m)
-    end
+    # Gridap evaluates the map at every node access of a CartesianGrid
+    # (coordinates are not stored), so it must not allocate.
+    stretching(x::Point) = Point(map(stretching_y_function, x.data))
 
     model =CartesianDiscreteModel(parts,rank_partition, domain, partition, map=stretching)
     labels = get_face_labeling(model)
