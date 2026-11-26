@@ -19,6 +19,7 @@ export petsc_options
 export create_PETSc_setup
 export petsc_options_airfoil
 export krylov_iterations
+export destroy_petsc_objects
 
 
 function vel_kspsetup(ksp)
@@ -110,22 +111,31 @@ function Algebra.solve!(x::PartitionedArrays.PVector,vmsns::VMSPETScNS,b::Partit
   Y = convert(PETScVector,X)
   solve!(Y,vmsns,B)
   copy!(x,Y)
+  GridapPETSc.Finalize(Y)
+  # PETSc holds at most 256 registered objects: destroy them at every solve.
+  destroy_petsc_objects()
   x
 end
 
 function Algebra.solve!(x::PETScVector,vmsns::VMSPETScNS,b::AbstractVector)
-  # if MPI.Initialized()
-  #   if petsc_gc && (x.comm != MPI.COMM_SELF)
-  #     # gridap_petsc_gc() # Do garbage collection of PETSc objects
-  #   end
-  # end
-
   ns = vmsns.ns
 
   B = convert(PETScVector,b)
   @timeit TIMER "KSPSolve" solve!(x,ns,B)
+  B === b || GridapPETSc.Finalize(B)
   x
   return x
 end
+
+"""
+    destroy_petsc_objects()
+
+Destroy the PETSc objects registered for destruction (collective).
+
+Unlike `GridapPETSc.gridap_petsc_gc()` it runs no full garbage collection:
+`numerical_setup!` and `solve!` finalize the PETSc objects they create
+explicitly, at the same point on every rank.
+"""
+destroy_petsc_objects() = @check_error_code PETSC.PetscObjectRegisterDestroyAll()
 
 end

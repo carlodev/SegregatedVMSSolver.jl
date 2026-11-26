@@ -59,6 +59,12 @@ The user can specify  `M` the maximum number of internal interations for each ti
 solverp = SolverParameters(M=1, matrix_freq_update=10)
 ```
 
+The solver destroys the PETSc matrices and vectors it creates as soon as they are no longer needed. In addition, a full garbage collection (`GridapPETSc.gridap_petsc_gc()`) runs every `petsc_gc_interval` time steps: every 100 steps by default, `0` disables it. A full collection costs about 1 s whatever the problem size, because it scans the whole Julia heap. Between two of them, Julia's own collector frees the memory of each step, so the memory does not grow, but the Julia heap of each process can hold a few hundred MB more at its peak. Where memory is tight, use a smaller interval or start Julia with `--heap-size-hint` slightly below the memory available per process.
+
+```julia
+solverp = SolverParameters(petsc_gc_interval=1)  # full collection at every step
+```
+
 
 !!! info "Using HYPRE" 
     For solving the `Airfoil` case, it is suggested to use the option `petsc_options_airfoil()` which requires the installation of `hypre` when installing PETSc

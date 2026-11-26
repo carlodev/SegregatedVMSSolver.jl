@@ -81,6 +81,8 @@ end
     a_err_threshold::Int64=200 ### threshold to be satisfied:: norm(accelation_initial)/norm(acceleration_final) > a_err_threshold
     M::Int64=20 ## maximum number of internal iterations
     Number_Skip_Expansion::Int64=100 #number of initial time steps where is not used the Taylor-Expansion to compute the velocity field at the next time step, but simply the velcity field at the previous one.
+    petsc_gc_interval::Int64=100 #full garbage collection (GridapPETSc.gridap_petsc_gc) every petsc_gc_interval time steps, 0: never. The solver also destroys its own PETSc objects at every solve.
+    @assert petsc_gc_interval >= 0 "petsc_gc_interval must be >= 0"
 end
 
 

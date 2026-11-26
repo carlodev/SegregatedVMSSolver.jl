@@ -111,7 +111,7 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
 
     @sunpack t0, dt, tF = simcase.simulationp.timep
     @sunpack petsc_options, matrix_freq_update, M,
-    a_err_threshold, θ, Number_Skip_Expansion = simcase.simulationp.solverp
+    a_err_threshold, θ, Number_Skip_Expansion, petsc_gc_interval = simcase.simulationp.solverp
 
     time_step = collect(t0+dt:dt:tF)
 
@@ -218,7 +218,13 @@ function solve_case(params::Dict{Symbol,Any}, simcase::SimulationCase)
                 end
 
                 @info "solution time at t = $tn : $time_solve s"
-                @timeit TIMER "PETSc cleanup" @time GridapPETSc.GridapPETSc.gridap_petsc_gc()
+                @timeit TIMER "PETSc cleanup" begin
+                    if petsc_gc_interval > 0 && mod(ntime, petsc_gc_interval) == 0
+                        @time GridapPETSc.GridapPETSc.gridap_petsc_gc()
+                    else
+                        destroy_petsc_objects()
+                    end
+                end
 
                 @timeit TIMER "FE functions update" begin
                     update_ũ_vector!(V_.ũ_vector, V_.um)
