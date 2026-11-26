@@ -84,46 +84,27 @@ Then in bash give the command. Check the MPI section for more details
 The results can be post-processed using the following script. The first `10000` time-steps are skipped to avoid the initial transient.
 
 ```julia
-
-using Pkg
-Pkg.activate("../.")
 using SegregatedVMSSolver
 using SegregatedVMSSolver.ReadAirfoilResults
-using Plots, LaTeXStrings, KissSmoothing
-using CSV, DataFrames
-using JLD2
+using Plots
 
-Case = "NACA0012"
 α = 10.0
-
-
-res_path = joinpath(@__DIR__, "$(Case)_A$(Int64(α))", "Results/") 
-
-
 Re = 3_000_000
+u0, c, rho = 1.0, 1.0, 1.0
+μ = u0 * c * rho / Re
 
-der_slope= -1.0
+s = SurfaceData(joinpath(@__DIR__, "NACA0012_A10", "Results"); tag="airfoil")
+surf = airfoil_surface(s; α, chord=c)
+steps = 10_001:length(s.times)   # skip the first 10000 time steps
+r = airfoil_coefficients(s, surf; μ, u0, rho, steps)
 
-
-u0 = 1.0
-c = 1.0
-rho = 1.0
-μ = u0*c*rho/Re
-
-
-
-nodes, normals = get_geometry_info(res_path;α=α, der_slope= der_slope)
-
-Ph = time_space_average_field(res_path, "ph", nodes; offset=10_000)
-
-cp_top, cp_bottom = extract_Cp(nodes, Ph; u0=u0, rho=rho)
-
-
-plot(nodes.top.x ./ cosd(α), cp_top, label = "2D - VMS", color = :red, linewidth = 1.5)
-plot!(nodes.bottom.x./ cosd(α), cp_bottom, label = false, color = :red, linewidth = 1.5)
+plot(r.x_top ./ cosd(α), r.cp_top, label="2D - VMS", color=:red, linewidth=1.5)
+plot!(r.x_bottom ./ cosd(α), r.cp_bottom, label=false, color=:red, linewidth=1.5)
 yflip!()
 plot!(xlabel="x/c", ylabel="Cp", legend=:top)
 ```
+
+See [Post Processing](@ref) for the other quantities (friction, lift and drag, separation, spectra) and for how the two sides of the airfoil are told apart.
 
 The pressure distribution results are compared with the experiments reported in [Ladson](@cite)
 ![NACA0012_CP](../assets/NACA0012_A10_Cp.png)

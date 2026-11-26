@@ -1,113 +1,111 @@
 module ReadAirfoilResultsTests
 
 using Test
+using HDF5
 using SegregatedVMSSolver
 using SegregatedVMSSolver.ReadAirfoilResults
-# using Plots
 
-using DataFrames
+const SCALARS = ("ph", "friction")
 
-for res_path_dir in ["Results2D","Results3D"]
+# Write `s` in the layout of the solver's HDF5 surface export.
+function write_hdf5(s::SurfaceData, file)
+    D, N = s.D, size(s.nodes, 2)
+    h5open(file, "w") do f
+        f["nodes"] = s.nodes[1:D, :]
+        f["normals"] = s.normals[1:D, :]
+        f["tangents"] = s.tangents[1:D, :]
+        f["owner"] = ones(Int32, N)
+        a = HDF5.attributes(f)
+        a["tag"], a["dimension"], a["order"], a["fields"] = s.tag, D, 1, join(s.fields, ",")
+        f["time"] = s.times
+        for name in s.fields
+            values = [read_field(s, name, k) for k in eachindex(s.times)]
+            f[name] = name in SCALARS ? reduce(hcat, values) : cat((v[1:D, :] for v in values)...; dims=3)
+        end
+    end
+    return file
+end
 
-    res_path = joinpath(@__DIR__, res_path_dir)
-    Re = 500_000
-    u0 = 1.0
-    c = 1.0
-    rho = 1.0
-    μ = u0*c*rho/Re
-    α = 1.0
+same_data(a::SurfaceData, b::SurfaceData) = a.nodes == b.nodes && a.normals == b.normals && a.times == b.times &&
+    a.fields == b.fields && all(read_field(a, f, k) == read_field(b, f, k) for f in a.fields, k in eachindex(a.times))
 
+# Coefficients of the stored results with the former side rule; the values
+# are those of the former post-processing (ReadAirfoilResults before the
+# rewrite).
+const FORMER = Dict("Results2D" => (nodes=280, lines=280, CL=12.382041424903669, CD=8.361075539782544),
+                    "Results3D" => (nodes=4930, lines=290, CL=0.699030348901402, CD=0.031485584072255))
 
-    nodes, normals = get_geometry_info(res_path;α=α)
+@testset "airfoil wall, $dir" for dir in ("Results2D", "Results3D")
+    path = joinpath(@__DIR__, dir)
+    Re, u0, c, rho, α = 500_000, 1.0, 1.0, 1.0, 1.0
+    μ = u0 * c * rho / Re
 
-    
-    @test typeof(nodes) <: GeometryNodes
-    @test typeof(normals) <: GeometryNormals
+    s = SurfaceData(path)
+    @test s.tag == "airfoil"
+    @test size(s.nodes) == (3, FORMER[dir].nodes)
+    @test s.fields == ["uh", "ph", "friction"]
+    @test length(s.times) == 2
+    @test time_steps(s; from=s.times[2]) == [2]
+    @test size(read_field(s, "uh", 1)) == (3, FORMER[dir].nodes)
+    @test time_average(s, "ph") ≈ (read_field(s, "ph", 1) .+ read_field(s, "ph", 2)) ./ 2
 
-    Ph = time_space_average_field(res_path, "ph", nodes)
-    Velocity = time_space_average_field(res_path, "uh", nodes)
-    Friction = time_space_average_field(res_path, "friction", nodes)
-    
-    @test typeof(Ph) <: DataFrame
-    @test typeof(Friction) <: DataFrame
-    @test typeof(Velocity) <: DataFrame
+    lines = spanwise_lines(s)
+    @test length(lines) == FORMER[dir].lines
+    @test sort(reduce(vcat, lines)) == 1:FORMER[dir].nodes
 
-    Spanwise_Pressure_Avg = average_3D_field(res_path, "ph",nodes)
-    Spanwise_Velocity_Avg = average_3D_field(res_path, "uh",nodes)
-    Spanwise_Friction_Avg = average_3D_field(res_path, "friction",nodes)
+    former = airfoil_surface(s; α, chord=c, method=:threshold)
+    r = airfoil_coefficients(s, former; μ, u0, rho)
+    @test r.CL ≈ FORMER[dir].CL rtol = 1e-12
+    @test r.CD ≈ FORMER[dir].CD rtol = 1e-12
+    @test issorted(r.x_top) && issorted(r.x_bottom)
+    h = coefficient_history(s, former; μ, u0, rho)
+    @test h.time == s.times
+    @test length(h.CL) == 2
 
-        
-    @test typeof(Spanwise_Pressure_Avg) <: Vector{DataFrame}
-    @test typeof(Spanwise_Velocity_Avg) <: Vector{DataFrame}
-    @test typeof(Spanwise_Friction_Avg) <: Vector{DataFrame}
-    
-    cp_top, cp_bottom = extract_Cp(nodes, Ph; u0=u0, rho=rho)
-    friction_top, friction_bottom = extract_Cf(nodes, Friction, μ; u0=u0, rho=rho)
+    surf = airfoil_surface(s; α, chord=c) # normals
+    @test length(surf.top) + length(surf.bottom) == length(lines)
+    # Every node of the upper side has a normal pointing up, and vice versa,
+    # except the nodes where the normal is nearly along the chord.
+    up = surf.nx .* sind(α) .+ surf.ny .* cosd(α)
+    @test all(i -> up[i] > -0.1, surf.top)
+    @test all(i -> up[i] < 0.1, surf.bottom)
+    rn = airfoil_coefficients(s, surf; μ, u0, rho)
+    @test isfinite(rn.CL) && isfinite(rn.CD)
 
-    @test typeof(cp_top) <: Vector{Float64}
-    @test typeof(cp_bottom) <: Vector{Float64}
-    @test typeof(friction_top) <: Vector{Float64}
-    @test typeof(friction_bottom) <: Vector{Float64}
+    mktempdir() do tmp
+        # The same data from an HDF5 file of the solver's layout ...
+        h5 = SurfaceData(write_hdf5(s, joinpath(tmp, "airfoil.h5")))
+        @test same_data(h5, s)
+        @test SurfaceData(tmp).source isa ReadAirfoilResults.HDF5Source
+        @test airfoil_coefficients(h5, airfoil_surface(h5; α, method=:threshold); μ).CL == r.CL
+        # ... and written back to CSV.
+        csv = joinpath(tmp, "csv")
+        surface_to_csv(h5, csv)
+        @test same_data(SurfaceData(csv), s)
+    end
+end
 
-    CL,CD = compute_CL_CD(nodes, cp_top, cp_bottom,
-    friction_top, friction_bottom; chord=1.0)
+@testset "volume tag" begin
+    s = SurfaceData(joinpath(@__DIR__, "Results3D"); tag="topairfoil")
+    @test s.fields == ["uh"]
 
+    nodes, times, U = probe(s, (0.5, 0.1))
+    @test size(U) == (length(times), length(nodes), 3)
+    @test issorted(s.nodes[3, nodes])
 
-    @test typeof(CL)<:Real
-    @test typeof(CD)<:Real
+    plane, tke = plane_tke(s; z=0.1)
+    @test length(tke) == length(plane)
+    @test all(>=(0), tke)
 
-end #end for
+    ux = time_average(s, "uh")[1, :]
+    x, y, v = interpolate_plane(s, ux, 0.1; xlims=(0.5, 1.0), ylims=(-0.018, 0.15), nx=20, ny=25)
+    @test length(x) == length(y) == length(v) == 500
 
-###############################################
-## Read Fluctuations Tests
-###############################################
-res_path_dir = "Results3D"
-res_path = joinpath(@__DIR__, res_path_dir)
-
-tagname="topairfoil"
-
-topairfoil_nodes = get_nodes(res_path; tagname=tagname)
-
-@test typeof(topairfoil_nodes) <: DataFrame
-
-Vel_avg3D = compute_time_average(res_path; tagname=tagname)
-Vel_avg2D = compute_time_span_average(res_path,Vel_avg3D; tagname=tagname)
-
-@test typeof(Vel_avg3D) <:Matrix
-@test typeof(Vel_avg2D) <:Matrix
-
-
-ux_avg = Vel_avg2D[:,1]
-uy_avg = Vel_avg2D[:,2]
-uz_avg = Vel_avg2D[:,3]
-
-@test typeof(ux_avg) <:Vector
-@test typeof(uy_avg) <:Vector
-@test typeof(uz_avg) <:Vector
-
-
-xgrid,ygrid,velocity_dense = compute_scatter_interp(res_path, ux_avg, 0.1)
-
-@test typeof(xgrid) <:Vector
-@test typeof(ygrid) <:Vector
-@test typeof(velocity_dense) <:Vector
-
-TKE, Vel_Mat = compute_plane_tke(res_path; tagname=tagname)
-
-@test typeof(TKE) <:Vector
-@test typeof(Vel_Mat) <:Array
-
-xc,yc= 0.5,0.1 #it has to be a point of the domain
-zprobe, Vel = read_fluctuations(res_path, [xc,yc])
-
-dt = 0.001
-nt=size(Vel)[1]-1 #Number of time-steps
-tn = collect(0.0:dt:dt*nt)
-PSD,freqs = compute_PSD(Vel, tn)
-
-@test typeof(PSD) <: Vector{Float64}
-@test typeof(freqs) <: Vector{Float64}
-@test length(PSD) == length(freqs)
-
+    if Base.find_package("FFTW") !== nothing
+        @eval using FFTW
+        psd, freqs = Base.invokelatest(compute_PSD, U, collect(0.0:0.001:0.001*(length(times)-1)))
+        @test length(psd) == length(freqs) == length(times)
+    end
+end
 
 end #end module

@@ -2,7 +2,7 @@
 This section explains how to look at the fields with [ParaView](https://www.paraview.org/).
 
 ## Fields written during the simulation
-The solver writes the fields listed in `vtu_export` (see [`ExportParameters`](@ref)) to the folder `save_sim_dir`, `Results_vtu` by default:
+The solver writes the fields listed in `vtu_export` (see `ExportParameters` in [User Parameters](@ref "ExportParameters")) to the folder `save_sim_dir`, `Results_vtu` by default:
 - every `vtu_interval` time steps, 100 by default (`0`: never on a fixed interval);
 - at every time step while the file `Log/PrintSim.txt` exists (the folder is `log_dir`). Create the file to watch a running simulation, and delete or rename it to stop. It is useful at the beginning of a simulation, to check the boundary conditions and the convergence.
 

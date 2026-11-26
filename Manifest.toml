@@ -2,7 +2,7 @@
 
 julia_version = "1.12.5"
 manifest_format = "2.0"
-project_hash = "549e107a2c01f1f3f2f72f8d8ab92100d6d71fd5"
+project_hash = "a6c89ad6dc40112360f6b9a7a36a9b37d66321f3"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "f7304359109c768cf32dc5fa2d371565bb63b68a"
@@ -1179,12 +1179,6 @@ git-tree-sha1 = "330289636fb8107c5f32088d2741e9fd7a061a5c"
 uuid = "94e857df-77ce-4151-89e5-788b33177be4"
 version = "0.1.0"
 
-[[deps.ScatteredInterpolation]]
-deps = ["Combinatorics", "Distances", "LinearAlgebra", "NearestNeighbors"]
-git-tree-sha1 = "0d642a08199bbeccd874b33fe3a1b699d345ca79"
-uuid = "3f865c0f-6dca-5f4d-999b-29fe1e7e3c92"
-version = "0.3.6"
-
 [[deps.SciMLPublic]]
 git-tree-sha1 = "0ba076dbdce87ba230fff48ca9bca62e1f345c9b"
 uuid = "431bcebd-1456-4ced-9d72-93c2757fff0b"
@@ -1197,10 +1191,14 @@ uuid = "7e506255-f358-4e82-b7e4-beb19740aa63"
 version = "1.6.0"
 
 [[deps.SegregatedVMSSolver]]
-deps = ["CSV", "DataFrames", "DelimitedFiles", "FFTW", "FillArrays", "Gridap", "GridapDistributed", "GridapGmsh", "GridapPETSc", "HDF5", "LinearAlgebra", "MPI", "NearestNeighbors", "Parameters", "PartitionedArrays", "Random", "ScatteredInterpolation", "SparseArrays", "Statistics", "SyntheticEddyMethod", "TimerOutputs", "Trapz"]
+deps = ["CSV", "DataFrames", "DelimitedFiles", "FillArrays", "Gridap", "GridapDistributed", "GridapGmsh", "GridapPETSc", "HDF5", "LinearAlgebra", "MPI", "NearestNeighbors", "Parameters", "PartitionedArrays", "Random", "SparseArrays", "Statistics", "SyntheticEddyMethod", "TimerOutputs"]
 path = "."
 uuid = "90220dfc-fac3-4908-b895-51c1a1f4cb85"
 version = "3.0.1"
+weakdeps = ["FFTW"]
+
+    [deps.SegregatedVMSSolver.extensions]
+    SegregatedVMSSolverFFTWExt = "FFTW"
 
 [[deps.SentinelArrays]]
 deps = ["Dates", "Random"]
@@ -1388,11 +1386,6 @@ version = "0.5.29"
 git-tree-sha1 = "0c45878dcfdcfa8480052b6ab162cdd138781742"
 uuid = "3bb67fe8-82b1-5028-8e26-92a6c54297fa"
 version = "0.11.3"
-
-[[deps.Trapz]]
-git-tree-sha1 = "79eb0ed763084a3e7de81fe1838379ac6a23b6a0"
-uuid = "592b5752-818d-11e9-1e9a-2b8ca4a44cd1"
-version = "2.0.3"
 
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
