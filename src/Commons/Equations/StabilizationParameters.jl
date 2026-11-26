@@ -11,8 +11,9 @@ function h_param(Ω::Triangulation, D::Int64)
 end
 
 function h_param(Ω::GridapDistributed.DistributedTriangulation, D::Int64)
+  # Stored: each cell measure is a quadrature over the cell.
   h = map(Ω.trians) do trian
-    h_param(trian, D)
+    collect(h_param(trian, D))
   end
   h = CellData.CellField(h, Ω)
   h
@@ -24,14 +25,16 @@ end
 Compute the tensor G and the values GG and gg according to the VMS formulation proposed by [Bazilevs2007](@cite) 
 """
 function G_params(Ω::GridapDistributed.DistributedTriangulation, D::Int64)
+  # One value per cell (the metric is evaluated at the cell centre): store
+  # them, instead of recomputing them at every evaluation of τm and τc.
   G = map(Ω.trians) do trian
-    compute_G(trian, D)
+    collect(compute_G(trian, D))
   end
   GG = map(Ω.trians) do trian
-    compute_GG(trian, D)
+    collect(compute_GG(trian, D))
   end
   gg = map(Ω.trians) do trian
-    compute_gg(trian, D)
+    collect(compute_gg(trian, D))
   end
 
   G = CellData.CellField(G, Ω)
@@ -92,10 +95,8 @@ end
 ## It sums up over the rows of the tensor value
 # D == 2 (d[1] + d[3])^2 + (d[2] + d[4])^2
 #D == 3 (d[1] + d[4] + d[7])^2 + (d[2] + d[5] + d[8])^2 + (d[3] + d[6] + d[9])^2
-function gg_operation(d::TensorValue)
-  D = size(d)[1] #get dimension, 2 or 3
-  Imat = collect(Int64.(I(D)))
-  sum(map(r -> d ⊙ TensorValue(repeat(r, D)...), eachrow(Imat)) .^ 2)
+function gg_operation(d::TensorValue{D,D}) where D
+  sum(i -> sum(j -> d[i, j], 1:D)^2, 1:D)
 end
 
 """

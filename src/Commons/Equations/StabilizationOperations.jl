@@ -51,9 +51,13 @@ function compute_stab_coeff(coeff_method::TensorFormulation, Ω, D::Int64)
 end
 
 function compute_stab_coeff(simcase::SimulationCase, params::Dict{Symbol,Any})
-    @unpack Ω = params
-    @sunpack D, coeff_method = simcase
-    compute_stab_coeff(coeff_method, Ω, D)
+    # The coefficients depend on the mesh only: compute them once per run
+    # instead of at every matrix update.
+    get!(params, :stab_coeff) do
+        @unpack Ω = params
+        @sunpack D, coeff_method = simcase
+        compute_stab_coeff(coeff_method, Ω, D)
+    end
 end
 
 # ── Momentum stabilization ─────────────────────────────────────────────────────
