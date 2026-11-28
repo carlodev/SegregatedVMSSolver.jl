@@ -83,6 +83,8 @@ end
     Number_Skip_Expansion::Int64=100 #number of initial time steps where is not used the Taylor-Expansion to compute the velocity field at the next time step, but simply the velcity field at the previous one.
     petsc_gc_interval::Int64=100 #full garbage collection (GridapPETSc.gridap_petsc_gc) every petsc_gc_interval time steps, 0: never. The solver also destroys its own PETSc objects at every solve.
     @assert petsc_gc_interval >= 0 "petsc_gc_interval must be >= 0"
+    lumping::Symbol=:hrz #diagonal approximation of ML⁻¹ in the velocity correction: :hrz (HRZ-lumped mass, valid for every element) or :rowsum (legacy, before 2026-11: row sums of ML, recomputed at every matrix update; some are not positive, e.g. on P2 triangles and tetrahedra)
+    @assert lumping in (:hrz, :rowsum) "lumping must be :hrz or :rowsum, got $lumping"
 end
 
 

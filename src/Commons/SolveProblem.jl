@@ -169,7 +169,8 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
                         @timeit TIMER "velocity/pressure update" begin
                             Δpm1 = GridapDistributed.change_ghost(V_.Δpm1, M_.Aup)
 
-                            # Δa = Δa* - θ * inv(ML) * (Aup * Δpm1)
+                            # Δa = Δa* - θ * inv_ML * (Aup * Δpm1), where inv_ML, the
+                            # inverse lumped mass (see hrz_lumped_mass), approximates ML⁻¹
                             mul!(V_.Δa, M_.Aup, Δpm1)
                             Δa_cg = GridapDistributed.change_ghost(V_.Δa, M_.ML)
                             map(own_values(Δa_cg), own_values(V_.Δa_star), own_values(M_.inv_ML)) do da, da_star, iml

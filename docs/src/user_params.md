@@ -65,6 +65,12 @@ The solver destroys the PETSc matrices and vectors it creates as soon as they ar
 solverp = SolverParameters(petsc_gc_interval=1)  # full collection at every step
 ```
 
+The velocity correction of each inner iteration uses a diagonal approximation of the inverse of the velocity matrix. By default (`lumping=:hrz`) it is the inverse of the HRZ-lumped mass matrix: on each cell, the diagonal of the cell mass matrix, scaled to the cell mass. Its entries are positive for every element type and order. `lumping=:rowsum` uses the inverse of the row sums of the velocity matrix, as the solver did before November 2026. Use it only to reproduce older runs. Some row sums can be zero or negative: at the vertices of P2 triangles and tetrahedra, where the solution blows up, and at some nodes next to walls also on quadrilaterals and hexahedra. The solver warns once when this happens. The lumping changes how fast the inner iterations converge, not the solution they converge to.
+
+```julia
+solverp = SolverParameters(lumping=:rowsum)  # reproduce runs made before HRZ lumping
+```
+
 
 !!! info "Using HYPRE" 
     For solving the `Airfoil` case, it is suggested to use the option `petsc_options_airfoil()` which requires the installation of `hypre` when installing PETSc

@@ -8,6 +8,8 @@ using LinearAlgebra
 using Parameters
 
 using Gridap.Arrays
+using Gridap.CellData: DomainContribution, add_contribution!, get_domains
+using GridapDistributed: DistributedDomainContribution
 
 using SegregatedVMSSolver.ParametersDef
 using SegregatedVMSSolver.Equations
@@ -30,7 +32,11 @@ forms (the right-hand sides of the affine operators that assemble them):
 
 - `Auu`, `Aup`, `Apu`, `App`: the blocks of the stabilized operator;
 - `Tpu`: the time-derivative block of the continuity equation;
-- `ML = Tuu + θ dt Auu`, and `inv_ML`, the inverse of its row sums;
+- `ML = Tuu + θ dt Auu`, the matrix of the velocity system;
+- `inv_ML`, the diagonal approximation of `ML⁻¹` in the velocity correction:
+  the inverse of the HRZ-lumped velocity mass matrix (see `hrz_lumped_mass`),
+  or with `SolverParameters(lumping=:rowsum)` the inverse of the row sums of
+  `ML` (see `inverse_row_sums!`);
 - `S`: the pressure matrix;
 - `Vec_Auu`, `Vec_Aup`, `Vec_Apu`, `Vec_App`: Dirichlet contributions of the
   four blocks, `Vec_Au = Vec_Auu + Vec_Aup` and `Vec_Ap = Vec_Apu + Vec_App`.
@@ -89,35 +95,92 @@ SegregatedVectors(; pm, um, am, sum_pm, Δa_star, Δpm1, Δa, b1, b2, ũ_vector)
 
 
 """
-    allocate_Mat_inv_ML(Mat_ML::PSparseMatrix)
+    hrz_lumped_mass(V, dΩ, D) -> PVector
 
-Allocate a zero PVector where the inverse of the lumped mass matrix is stored.
+Lumped mass matrix of the velocity space `V` (`D` components), by HRZ
+(Hinton–Rock–Zienkiewicz) lumping: on every cell `K`, the diagonal of the
+cell mass matrix, `∫_K φᵢ⋅φᵢ`, scaled so that it adds up to the mass of the
+cell, `D |K|`, then assembled over the free DOFs of `V`.
+
+Unlike row-sum lumping, HRZ gives positive entries for every element type and
+order. Row-sum lumping gives a zero lumped mass at the vertices of P2
+triangles (`∫φ = 0` there) and a negative one at the vertices of P2
+tetrahedra (`-|K|/20`). On a P2 triangle HRZ gives `|K|/19` at the vertices
+and `16|K|/57` at the edge nodes. On affine P1, Q1 and Q2 cells the two
+lumpings are the same, and on Q3 cells they differ.
 """
-function allocate_Mat_inv_ML(Mat_ML::PSparseMatrix)
-    return pzeros(Mat_ML.row_partition)
+function hrz_lumped_mass(V, dΩ, D::Int)
+    v = get_fe_basis(V)
+    # Both factors are the test basis, so the integrand is φᵢ⋅φᵢ for each i:
+    # the result is a cell vector, the diagonal of the cell mass matrix.
+    cell_diagonal = ∫(v ⋅ v)dΩ
+    cell_mass = ∫(Float64(D))dΩ
+    return assemble_vector(map_cell_arrays(hrz_scaling, cell_diagonal, cell_mass), V)
+end
+
+hrz_scaling(diagonal, mass) = (mass / sum(diagonal)) .* diagonal
+
+"""
+    map_cell_arrays(f, a, b)
+
+The domain contribution whose cell arrays are `f` applied to the cell arrays
+of the contributions `a` and `b`, cell by cell, on each triangulation of `a`.
+"""
+function map_cell_arrays(f, a::DomainContribution, b::DomainContribution)
+    c = DomainContribution()
+    for trian in get_domains(a)
+        add_contribution!(c, trian, lazy_map(f, a[trian], b[trian]))
+    end
+    return c
+end
+
+map_cell_arrays(f, a::DistributedDomainContribution, b::DistributedDomainContribution) =
+    DistributedDomainContribution(map((a, b) -> map_cell_arrays(f, a, b), local_views(a), local_views(b)))
+
+
+"""
+    inverse_lumped_mass(V, dΩ, D, Mat_ML::PSparseMatrix) -> PVector
+
+`inv_ML` of the velocity correction, `Δa = Δa* - θ inv_ML (Aup Δp)`: the
+inverse of the HRZ-lumped velocity mass matrix (see `hrz_lumped_mass`), with
+the row layout of `Mat_ML`. The mass matrix does not depend on time, so it is
+computed once.
+"""
+function inverse_lumped_mass(V, dΩ, D::Int, Mat_ML::PSparseMatrix)
+    mass = hrz_lumped_mass(V, dΩ, D)
+    rows = axes(Mat_ML, 1)
+    @assert PartitionedArrays.matching_own_indices(axes(mass, 1), rows) "the lumped mass and ML own different rows"
+    inv_ML = pzeros(partition(rows))
+    map(own_values(inv_ML), own_values(mass)) do inv_m, m
+        @. inv_m = 1 / m
+    end
+    return inv_ML
 end
 
 
 """
-    inv_lump_vel_mass!(Mat_inv_ML::PVector, Mat_ML::PSparseMatrix)
+    inverse_row_sums!(inv_ML::PVector, Mat_ML::PSparseMatrix)
 
-Compute the row-sum (lumped) approximation of `Mat_ML`, then store its
-reciprocal in `Mat_inv_ML`. Operates locally on each rank.
+`inv_ML` with `lumping = :rowsum`, the lumping used before HRZ: the inverse
+of the row sums of `Mat_ML`, recomputed at every matrix update, exactly as
+before. It warns, once per session, if a row sum is not positive. That
+happens at the vertices of P2 triangles and tetrahedra, where the solution
+blows up, and at some DOFs next to Dirichlet boundaries also with Q1 and Q2
+elements (6% of the DOFs of the lid-driven benchmark case). The count is
+collective.
 """
-function inv_lump_vel_mass!(Mat_inv_ML::PVector, Mat_ML::PSparseMatrix)
-    values = map(Mat_ML.matrix_partition) do val
-        N    = maximum(rowvals(val))
-        V    = zeros(N)
-        vals = nonzeros(val)
-        j    = 1
-        for i in rowvals(val)
-            V[i] += vals[j]
-            j   += 1
+function inverse_row_sums!(inv_ML::PVector, Mat_ML::PSparseMatrix)
+    map(partition(inv_ML), partition(Mat_ML)) do s, A
+        fill!(s, 0.0)
+        for (i, a) in zip(rowvals(A), nonzeros(A))
+            s[i] += a
         end
-        @. V = 1 / V
-        V
     end
-    Mat_inv_ML .= PVector(values, Mat_ML.row_partition)
+    n_bad = sum(map(s -> count(x -> !(x > 0), s), own_values(inv_ML)))
+    n_bad == 0 || @warn "row-sum lumping: $n_bad row sums of ML are not positive, so the velocity correction " *
+                        "has negative or infinite weights there; lumping = :hrz has none" maxlog = 1
+    map(s -> (@. s = 1 / s), partition(inv_ML))
+    return inv_ML
 end
 
 
@@ -182,11 +245,15 @@ matrix per pair is built from triplets, and the others are copies of it
 
 Tuu has no matrix of its own: it is assembled into ML's storage, and ML =
 Tuu + θ dt Auu is completed in place (see `update_all_matrices_vectors!`).
+
+With `lumping = :hrz` (the default), `inv_ML` depends on the mesh only, so it
+is computed here, once. With `lumping = :rowsum` it is computed from `ML` at
+every matrix update.
 """
 function allocate_all_matrices_vectors(u_adv, problem, simcase)
     _, _, Auu, Aup, Apu, App, _, _, rhs = segregated_equations(u_adv, problem, simcase)
 
-    (; Utn1, Ptn1, V, Q) = problem
+    (; Utn1, Ptn1, V, Q, dΩ) = problem
 
     Mat_Auu, Vec_Auu = allocate_matrix_and_vector(Auu, rhs, Utn1, V)
     record_memory!("allocate Auu")
@@ -202,7 +269,8 @@ function allocate_all_matrices_vectors(u_adv, problem, simcase)
     Mat_S   = copy(Mat_App)
     record_memory!("copy ML Tpu S")
 
-    Mat_inv_ML = allocate_Mat_inv_ML(Mat_ML)
+    Mat_inv_ML = solver_params(simcase).lumping == :hrz ? inverse_lumped_mass(V, dΩ, space_dim(simcase), Mat_ML) :
+                 pzeros(partition(axes(Mat_ML, 1)))
     Vec_Ap     = Vec_Apu + Vec_App
     Vec_Au     = Vec_Auu + Vec_Aup
 
@@ -222,8 +290,9 @@ end
     update_all_matrices_vectors!(matrices, u_adv, problem, simcase)
 
 Reassemble all bilinear-form matrices and their associated Dirichlet
-contribution vectors in place, then refresh the lumped inverse `Mat_inv_ML`
-and the combined Vec_Au, Vec_Ap.
+contribution vectors in place, then refresh the combined Vec_Au, Vec_Ap.
+`inv_ML` is recomputed with `lumping = :rowsum` only: the HRZ-lumped mass
+depends on the mesh only.
 """
 function update_all_matrices_vectors!(matrices::SegregatedMatrices, u_adv, problem, simcase)
     (; Vec_Auu, Vec_Aup, Vec_Apu, Vec_App, Vec_Au, Vec_Ap) = matrices
@@ -249,7 +318,7 @@ function update_all_matrices_vectors!(matrices::SegregatedMatrices, u_adv, probl
     # then add θ dt Auu in place, instead of integrating Tuu and Auu a second
     # time. Element by element this is the same Tuu + θ dt Auu as before, when
     # Tuu had a matrix of its own.
-    (; θ) = solver_params(simcase)
+    (; θ, lumping) = solver_params(simcase)
     (; dt) = time_params(simcase)
     @timeit TIMER "ML" begin
         @timeit TIMER "Tuu" update_matrix!(Tuu, Mat_ML, Utn1, V)
@@ -259,7 +328,7 @@ function update_all_matrices_vectors!(matrices::SegregatedMatrices, u_adv, probl
         end
     end
 
-    @timeit TIMER "lumped ML inverse" inv_lump_vel_mass!(Mat_inv_ML, Mat_ML)
+    lumping == :rowsum && @timeit TIMER "lumped ML inverse" inverse_row_sums!(Mat_inv_ML, Mat_ML)
 
     # In-place combination, no temporary PVector created.
     @. Vec_Ap = Vec_Apu + Vec_App
