@@ -8,17 +8,23 @@ using HDF5
 using SegregatedVMSSolver
 using SegregatedVMSSolver.ParametersDef: FEProblem
 using SegregatedVMSSolver.ExportUtility: SurfaceExporter, write_step!
+using SegregatedVMSSolver.ReadAirfoilResults: SurfaceData, force_history, read_field
 
 # Surface export of the whole boundary of a unit square/cube, for analytic
 # fields that the FE spaces represent exactly:
 #   u = (y, 0[, 0]): a shear flow, friction (∇uᵀ·n)·t = -1 on the faces y = 0 and y = 1;
 #   p = x + 2y [+ 3z].
+# The forces on the "body" outside the box (n points into the box):
+#   whole boundary: ∫ -p n = ∫_Ω ∇p = (1, 2[, 3]), viscous force 0;
+#   face y = 0 ("bottom", on two of the four parts): pressure (0, -1/2) in 2D,
+#   (0, -2, 0) in 3D, viscous ν (∇u + ∇uᵀ)·n = ν (1, 0[, 0]).
 function test_surface_export(distribute, D, order)
     rank_partition = D == 2 ? (2, 2) : (2, 2, 1)
     parts = distribute(LinearIndices((prod(rank_partition),)))
     n = 4
     domain = D == 2 ? (0, 1, 0, 1) : (0, 1, 0, 1, 0, 1)
     model = CartesianDiscreteModel(parts, rank_partition, domain, ntuple(_ -> n, D))
+    add_tag_from_tags!(get_face_labeling(model), "bottom", [D == 2 ? 5 : 23]) # the face y = 0
     Ω = Triangulation(model)
     problem = FEProblem(parts, model, nothing, nothing, nothing, nothing, Ω, Measure(Ω, 2), 2)
 
@@ -60,6 +66,42 @@ function test_surface_export(distribute, D, order)
             @test count(on_y_faces) == 2 * (m - 2)^(D - 1)
             @test all(fr[on_y_faces, 2] .≈ -1)
         end
+
+        ν = 0.1
+        e = SurfaceExporter(problem, "boundary", ["ph", "force"]; order, dir, ν)
+        pressure, viscous = write_step!(e, 0.1, uh, ph)
+        @test pressure ≈ collect(1.0:D)
+        @test maximum(abs, viscous) < 1e-12
+
+        # The faces y = 0 are on two of the four parts only.
+        e = SurfaceExporter(problem, "bottom", ["ph", "force"]; order, dir, ν)
+        for t in (0.1, 0.2, 0.3)
+            pressure, viscous = write_step!(e, t, uh, ph)
+        end
+        @test pressure ≈ (D == 2 ? [0.0, -0.5] : [0.0, -2.0, 0.0]) atol = 1e-12
+        @test viscous ≈ [ν; zeros(D - 1)] atol = 1e-12
+
+        s = SurfaceData(joinpath(dir, "bottom.h5"))
+        @test s.fields == ["ph", "force"]
+        @test s.span == 1.0
+        h = force_history(s)
+        @test h.time == [0.1, 0.2, 0.3]
+        @test size(h.pressure) == size(h.viscous) == (3, 3)
+        @test h.pressure[1:D, 3] ≈ pressure && h.viscous[1:D, 3] ≈ viscous
+        @test read_field(s, "force", 2) == hcat(h.pressure[:, 2], h.viscous[:, 2])
+        h5open(joinpath(dir, "bottom.h5")) do f
+            @test read(HDF5.attributes(f)["nu"]) == ν
+        end
+
+        # Restart from t = 0.2: the forces after it are dropped with the fields.
+        SurfaceExporter(problem, "bottom", ["ph", "force"]; order, dir, ν, restart_time=0.2)
+        h5open(joinpath(dir, "bottom.h5")) do f
+            @test read(f["time"]) == [0.1, 0.2]
+            @test size(f["force_pressure"]) == size(f["force_viscous"]) == (D, 2)
+            @test size(f["ph"], 2) == 2
+        end
+
+        @test_throws ArgumentError SurfaceExporter(problem, "bottom", ["force"]; order, dir)
     end
 end
 

@@ -51,7 +51,7 @@ timep = TimeParameters(t0=t0,dt=dt,tF=tF,t_endramp=2.0)
 
 physicalp = PhysicalParameters(Re=Re)
 solverp = SolverParameters(M=25,Number_Skip_Expansion=1e6, petsc_options = petsc_options_cstm(), matrix_freq_update=1)
-exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["ph","friction"]])
+exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["ph","friction","force"]])
 
 
 meshp= MeshParameters(rank_partition,D,mesh_file)
@@ -98,8 +98,8 @@ surf = airfoil_surface(s; α, chord=c)
 steps = 10_001:length(s.times)   # skip the first 10000 time steps
 r = airfoil_coefficients(s, surf; μ, u0, rho, steps)
 
-plot(r.x_top ./ cosd(α), r.cp_top, label="2D - VMS", color=:red, linewidth=1.5)
-plot!(r.x_bottom ./ cosd(α), r.cp_bottom, label=false, color=:red, linewidth=1.5)
+plot(r.xc_top, r.cp_top, label="2D - VMS", color=:red, linewidth=1.5)
+plot!(r.xc_bottom, r.cp_bottom, label=false, color=:red, linewidth=1.5)
 yflip!()
 plot!(xlabel="x/c", ylabel="Cp", legend=:top)
 ```

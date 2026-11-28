@@ -97,13 +97,21 @@ The user can choose to export the initial conditions and/or the mesh. It is usef
 exportp = ExportParameters(printinitial=true,printmodel=true)
 ```
 #### Surface export
-The package can export the velocity `"uh"`, the pressure `"ph"` and the wall friction `"friction"` at every time step on the faces of given tags of the mesh (the physical groups of a Gmsh mesh), for example the airfoil wall. `name_tags` lists the tags and `fieldexport` the fields of each tag:
+The package can export the velocity `"uh"`, the pressure `"ph"` and the wall friction `"friction"` at every time step on the faces of given tags of the mesh (the physical groups of a Gmsh mesh), for example the airfoil wall, and the force of the fluid on these faces, `"force"`. `name_tags` lists the tags and `fieldexport` the fields of each tag:
 
 ```julia
-exportp = ExportParameters(name_tags=["airfoil", "topairfoil"], fieldexport=[["ph", "friction"], ["uh"]])
+exportp = ExportParameters(name_tags=["airfoil", "topairfoil"], fieldexport=[["ph", "friction", "force"], ["uh"]])
 ```
 
-The friction is `(∇uᵀ·n)·t`, not multiplied by the viscosity, with `n` the unit normal pointing from the body into the fluid and `t` the tangent obtained by rotating `n` by π/2 in the xy plane (the chordwise direction of a spanwise-extruded wall).
+The friction is `(∇uᵀ·n)·t`, not multiplied by the viscosity, with `n` the unit normal pointing from the body into the fluid and `t` the tangent obtained by rotating `n` by π/2 in the xy plane (the chordwise direction of a spanwise-extruded wall). On a no-slip wall, `ν (∇uᵀ·n)·t` is the tangential component of the viscous traction `ν (∇u + ∇uᵀ)·n` along `t`: the other term, `(∂u/∂t)·n`, is a derivative along the wall, where `u = 0`.
+
+The force is the integral over the faces of the traction of the stress `σ = -p I + ν (∇u + ∇uᵀ)`, per unit density:
+
+```math
+\mathbf{F} = \int_\Gamma \sigma \cdot \mathbf{n} \, d\Gamma = \underbrace{\int_\Gamma -p \, \mathbf{n} \, d\Gamma}_{\text{pressure}} + \underbrace{\int_\Gamma \nu \left(\nabla \mathbf{u} + \nabla \mathbf{u}^T\right) \cdot \mathbf{n} \, d\Gamma}_{\text{viscous}}
+```
+
+It is computed with the quadrature of the finite element fields on the faces (the formula of `compute_airfoil_forces` in VMSAdjoint.jl), not from the nodal values. In 2D it is a force per unit depth, in 3D the force on the whole tag. At every step the solver also logs the lift and drag coefficients, `CL = F_y / (½ |u_in|² c b)` and `CD = F_x / (½ |u_in|² c b)` with the chord `c` of `PhysicalParameters` and the span `b` (1 in 2D): the free stream is assumed along x, as in the airfoil meshes, which are rotated by the angle of attack.
 
 The nodes are those of a Lagrangian space of the order of the solver on the tagged faces: the vertices of the faces, plus their edge and face nodes for order 2. Each node is evaluated on one face; at the nodes shared by several faces, discontinuous fields (the normal and the friction) are those of that face.
 
@@ -117,10 +125,11 @@ By default (`surface_format=:hdf5`) each tag is written to one HDF5 file, `<surf
 | `time` | T | times of the exported steps |
 | `ph`, `friction` | N × T | pressure and friction |
 | `uh` | D × N × T | velocity |
+| `force_pressure`, `force_viscous` | D × T | pressure and viscous force (field `"force"`) |
 
-The attributes `tag`, `dimension`, `order` and `fields` describe the file. It can be read with [`SurfaceData`](@ref) (see [Post Processing](@ref)), with `HDF5.jl`, or with any HDF5 tool (for example `h5py`, where the dimensions appear in reverse order).
+The attributes `tag`, `dimension`, `order` and `fields` describe the file; `span` is the extent of the faces along z in 3D (1 in 2D), and with the force, `nu` is the kinematic viscosity. It can be read with [`SurfaceData`](@ref SegregatedVMSSolver.ReadAirfoilResults.SurfaceData) (see [Post Processing](@ref)), with `HDF5.jl`, or with any HDF5 tool (for example `h5py`, where the dimensions appear in reverse order).
 
-`surface_format=:csv` writes the former format instead: in `surface_dir`, the files `<tag>_nodes_0.0.csv`, `<tag>_n_Γ_0.0.csv`, `<tag>_t_Γ_0.0.csv`, and one file `<tag>_<field>_<t>.csv` per field and time step, with the vertices of the faces only.
+`surface_format=:csv` writes the former format instead: in `surface_dir`, the files `<tag>_nodes_0.0.csv`, `<tag>_n_Γ_0.0.csv`, `<tag>_t_Γ_0.0.csv`, and one file `<tag>_<field>_<t>.csv` per field and time step, with the vertices of the faces only. It has no force: `"force"` needs `surface_format=:hdf5`.
 
 The fields listed in `vtu_export` are written to `save_sim_dir` (`Results_vtu` by default) every `vtu_interval` time steps: every 100 steps by default, `0` writes them only on request.
 

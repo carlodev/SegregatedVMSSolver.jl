@@ -9,15 +9,22 @@
 #   ph[node, t]             pressure
 #   friction[node, t]       (∇uᵀ·n)·t, not multiplied by the viscosity
 #   uh[c, node, t]          velocity
+#   force_pressure[c, t]    field "force": ∫_Γ -p n dΓ, pressure force on the body
+#   force_viscous[c, t]     field "force": ∫_Γ ν (∇u + ∇uᵀ)·n dΓ, viscous force on the body
+#
+# Attributes: tag, dimension, order, fields, nu (kinematic viscosity) and span
+# (extent of the faces along z in 3D, 1 in 2D).
 #
 # The nodes are those of a scalar Lagrangian space of the solver's order on
 # the tagged faces: the vertices, plus the edge and face nodes for order ≥ 2.
 # They are numbered by the global ids of that space, so no coordinates are
 # compared. Each node is evaluated on one face, the first local face of its
 # owner that contains it: discontinuous fields (normals, friction) are those
-# of that face.
+# of that face. The forces are integrals over the faces, with the quadrature
+# of the FE fields, not sums over the nodes.
 
-const SURFACE_FIELDS = ("uh", "ph", "friction")
+const SURFACE_FIELDS = ("uh", "ph", "friction", "force")
+const FORCE_DATASETS = ("force_pressure", "force_viscous")
 
 """
     rotation(n::VectorValue)
@@ -42,12 +49,71 @@ function rotation(n::VectorValue{3,Float64})
 end
 
 """
+    WallForce
+
+Force of the fluid on the faces of a tag, the integral of the traction of the
+Cauchy stress per unit density, σ = -p I + ν (∇u + ∇uᵀ):
+
+    F = ∫_Γ σ·n dΓ = ∫_Γ -p n dΓ + ∫_Γ ν (∇u + ∇uᵀ)·n dΓ,
+
+with `n` the unit normal from the body into the fluid. The two integrals
+(pressure and viscous force) are computed with the quadrature of the FE
+fields on the faces, as `compute_airfoil_forces` of VMSAdjoint.jl. In 2D they
+are forces per unit depth.
+"""
+struct WallForce{Tm,Tn}
+    dΓ::Tm      # tagged faces, each one once (no ghost faces)
+    n_Γ::Tn     # normal, from the body to the fluid
+    ν::Float64
+    D::Int
+end
+
+function WallForce(model, tag::AbstractString, order::Int, ν::Real)
+    Γ = BoundaryTriangulation(model; tags=tag) # no ghost faces: every face is integrated once
+    return WallForce(Measure(Γ, 2 * order), -get_normal_vector(Γ), Float64(ν), num_point_dims(model))
+end
+
+# Sum over the parts of the integral of a vector field, one component at a
+# time: the parts reduce Float64 values only, which every MPI supports.
+function sum_components(contribution, D::Int)
+    part_sums = map(sum, local_views(contribution))
+    return [sum(map(v -> v[i], part_sums)) for i in 1:D]
+end
+
+"""
+    wall_force(w::WallForce, uh, ph) -> (pressure, viscous)
+
+Collective. The pressure force ∫_Γ -p n dΓ and the viscous force
+∫_Γ ν (∇u + ∇uᵀ)·n dΓ on the faces of `w`, as vectors of D components,
+available on every part.
+"""
+function wall_force(w::WallForce, uh, ph)
+    (; dΓ, n_Γ, ν, D) = w
+    pressure = sum_components(∫(-ph * n_Γ)dΓ, D)
+    viscous = sum_components(∫(ν * ((∇(uh) + transpose(∇(uh))) ⋅ n_Γ))dΓ, D)
+    return pressure, viscous
+end
+
+# Extent of the faces of Γ along z (the span of an extruded wall) in 3D, 1 in
+# 2D: the force per unit span is F / span. Computed from the coordinates of
+# the faces, which are those of the mesh also when it is periodic along z.
+function wall_span(Γ, D::Int)
+    D == 2 && return 1.0
+    z_range = map(local_views(Γ)) do trian
+        z = [x[3] for face in get_cell_coordinates(trian) for x in face]
+        isempty(z) ? (Inf, -Inf) : extrema(z)
+    end
+    return reduce(max, map(last, z_range); init=-Inf) - reduce(min, map(first, z_range); init=Inf)
+end
+
+"""
     SurfaceExporter
 
-Export of fields at the nodes of the faces with one tag, built once by
-`initialize_export_nodes`; `write_step!` appends one time step to its file.
+Export of fields at the nodes of the faces with one tag, and of the force on
+these faces, built once by `initialize_export_nodes`; `write_step!` appends
+one time step to its file.
 """
-struct SurfaceExporter{Tt,Tp,Tf,Tn,Tτ,Tg}
+struct SurfaceExporter{Tt,Tp,Tf,Tn,Tτ,Tg,Tw}
     tag::String
     fields::Vector{String}
     file::String
@@ -59,23 +125,34 @@ struct SurfaceExporter{Tt,Tp,Tf,Tn,Tτ,Tg}
     n_Γ::Tn         # normal, from the body to the fluid
     t_Γ::Tτ         # tangent
     gids::Tg        # gathered on the main part: global ids of the own nodes of each part
+    force::Tw       # WallForce when the field "force" is exported, nothing otherwise
+    span::Float64   # extent of the faces along z in 3D, 1 in 2D
 end
 
 field_components(name::AbstractString, D::Int) = name == "uh" ? D : 1
 
+"Fields of `e` exported at the nodes (all but the force)."
+nodal_fields(e::SurfaceExporter) = filter(!=("force"), e.fields)
+
+"Datasets of the file of `e` that grow with the time steps."
+time_datasets(e::SurfaceExporter) =
+    ["time"; [name for f in e.fields for name in (f == "force" ? FORCE_DATASETS : (f,))]]
+
 """
-    SurfaceExporter(problem, tag, fields; order, dir, restart_time=nothing)
+    SurfaceExporter(problem, tag, fields; order, dir, ν=nothing, restart_time=nothing)
 
 Collective. Builds the nodes of `tag`, writes the file `<dir>/<tag>.h5`
 with the geometry (nodes, normals, tangents, owners) and empty, extendible
-datasets for `time` and `fields`. When restarting from a checkpoint at
-`restart_time`, an existing file of the same nodes is continued instead: the
-steps after `restart_time` are dropped.
+datasets for `time` and `fields`. The field `"force"` needs the kinematic
+viscosity `ν`. When restarting from a checkpoint at `restart_time`, an
+existing file of the same nodes is continued instead: the steps after
+`restart_time` are dropped.
 """
 function SurfaceExporter(problem::FEProblem, tag::AbstractString, fields::AbstractVector; order::Int,
-    dir::AbstractString, restart_time::Union{Nothing,Float64}=nothing)
+    dir::AbstractString, ν::Union{Nothing,Real}=nothing, restart_time::Union{Nothing,Float64}=nothing)
     unknown = setdiff(fields, SURFACE_FIELDS)
     isempty(unknown) || throw(ArgumentError("surface export of $tag: unknown fields $unknown, the fields are $SURFACE_FIELDS"))
+    "force" in fields && ν === nothing && throw(ArgumentError("surface export of $tag: the force needs the viscosity ν"))
     (; model, parts) = problem
     D = num_point_dims(model)
 
@@ -97,8 +174,9 @@ function SurfaceExporter(problem::FEProblem, tag::AbstractString, fields::Abstra
 
     n_Γ = -get_normal_vector(Γ) # from the body to the fluid
     t_Γ = rotation ∘ n_Γ
+    force = "force" in fields ? WallForce(model, tag, order, ν) : nothing
     exporter = SurfaceExporter(String(tag), collect(String, fields), joinpath(dir, "$tag.h5"), D, nnodes,
-        Γ, points, face_nodes, n_Γ, t_Γ, gather(own_gids))
+        Γ, points, face_nodes, n_Γ, t_Γ, gather(own_gids), force, wall_span(Γ, D))
 
     # Geometry: coordinates, normals, tangents and owner of each node.
     coords = gather_nodal(exporter, map((x, nodes) -> scatter_to_nodes(x.cell_phys_point, nodes, D), points, face_nodes), D)
@@ -120,11 +198,11 @@ end
 function continue_surface_file(e::SurfaceExporter, coords, restart_time::Float64)
     h5open(e.file, "r+") do f
         read(f["nodes"]) == coords || error("$(e.file) does not hold the nodes of tag $(e.tag): move it away to restart")
-        all(name -> haskey(f, name), e.fields) || error("$(e.file) does not hold the fields $(e.fields): move it away to restart")
+        datasets = time_datasets(e)
+        all(name -> haskey(f, name), datasets) || error("$(e.file) does not hold the fields $(e.fields): move it away to restart")
         times = read(f["time"])
         keep = count(t -> t <= restart_time + 1e-9 * max(1.0, abs(restart_time)), times)
-        HDF5.set_extent_dims(f["time"], (keep,))
-        for name in e.fields
+        for name in datasets
             ds = f[name]
             HDF5.set_extent_dims(ds, (size(ds)[1:end-1]..., keep))
         end
@@ -158,9 +236,11 @@ function assign_nodes_to_faces(space, trian, ids, order::Int)
     end
     @assert all(!iszero, own_face) "surface export: an own node is not on a local face"
 
+    # Typed: on a part without faces of the tag an untyped comprehension would
+    # be a Vector{Any}, which CellPoint does not accept.
     Dt = num_cell_dims(trian)
-    face_points = [Point{Dt,Float64}[] for _ in eachindex(cell_dofs)]
-    face_nodes = [Int32[] for _ in eachindex(cell_dofs)]
+    face_points = Vector{Point{Dt,Float64}}[Point{Dt,Float64}[] for _ in eachindex(cell_dofs)]
+    face_nodes = Vector{Int32}[Int32[] for _ in eachindex(cell_dofs)]
     for o in 1:n_own
         face = own_face[o]
         reffe = cell_reffe[face]
@@ -214,11 +294,18 @@ function create_surface_file(e::SurfaceExporter, coords, normals, tangents, owne
         attrs["dimension"] = e.D
         attrs["order"] = order
         attrs["fields"] = join(e.fields, ",")
+        attrs["span"] = e.span
+        e.force === nothing || (attrs["nu"] = e.force.ν)
         create_dataset(f, "time", Float64, dataspace((0,); max_dims=(-1,)); chunk=(1024,))
-        for name in e.fields
+        for name in nodal_fields(e)
             ncomp = field_components(name, e.D)
             dims, max_dims, chunk = ncomp == 1 ? ((N, 0), (N, -1), (N, 1)) : ((ncomp, N, 0), (ncomp, N, -1), (ncomp, N, 1))
             create_dataset(f, name, Float64, dataspace(dims; max_dims); chunk)
+        end
+        if e.force !== nothing
+            for name in FORCE_DATASETS
+                create_dataset(f, name, Float64, dataspace((e.D, 0); max_dims=(e.D, -1)); chunk=(e.D, 1024))
+            end
         end
     end
 end
@@ -232,19 +319,23 @@ end
 """
     write_step!(e::SurfaceExporter, t, uh, ph)
 
-Collective. Appends the time `t` and the fields of `e` at time `t` to its file.
+Collective. Appends the time `t` and the fields of `e` at time `t` to its
+file. Returns the pressure and viscous forces `(pressure, viscous)` when `e`
+exports the force (see [`wall_force`](@ref)), `nothing` otherwise.
 """
 function write_step!(e::SurfaceExporter, t::Float64, uh, ph)
-    gathered = map(e.fields) do name
+    names = nodal_fields(e)
+    gathered = map(names) do name
         ncomp = field_components(name, e.D)
         gather_nodal(e, nodal_values(e, surface_field(e, name, uh, ph), ncomp), ncomp)
     end
-    map_main(gathered...) do values...
+    force = e.force === nothing ? nothing : wall_force(e.force, uh, ph)
+    map_main(e.gids, gathered...) do _, values...
         h5open(e.file, "r+") do f
             nt = length(f["time"]) + 1
             HDF5.set_extent_dims(f["time"], (nt,))
             f["time"][nt] = t
-            for (name, v) in zip(e.fields, values)
+            for (name, v) in zip(names, values)
                 ds = f[name]
                 if size(v, 1) == 1
                     HDF5.set_extent_dims(ds, (e.nnodes, nt))
@@ -254,9 +345,24 @@ function write_step!(e::SurfaceExporter, t::Float64, uh, ph)
                     ds[:, :, nt] = v
                 end
             end
+            if force !== nothing
+                for (name, v) in zip(FORCE_DATASETS, force)
+                    HDF5.set_extent_dims(f[name], (e.D, nt))
+                    f[name][:, nt] = v
+                end
+            end
         end
     end
-    return nothing
+    return force
+end
+
+# Log the lift and drag coefficients of a force (free stream along x, as in
+# the airfoil meshes): C = F / (½ |u_in|² c b), with b the span (1 in 2D).
+function log_force(e::SurfaceExporter, (pressure, viscous), physicalp)
+    (; c, u_in_mag) = physicalp
+    qS = 0.5 * u_in_mag^2 * c * e.span
+    F = pressure .+ viscous
+    @info "Force on $(e.tag): CL = $(F[2] / qS), CD = $(F[1] / qS) (pressure $(pressure[1] / qS), viscous $(viscous[1] / qS))"
 end
 
 """
@@ -274,7 +380,8 @@ function initialize_export_nodes(problem::FEProblem, simcase::SimulationCase; re
     else
         map_main(_ -> mkpath(surface_dir), problem.parts)
         order = fe_order(simcase)
-        problem.surface_export = [SurfaceExporter(problem, tag, fields; order, dir=surface_dir, restart_time)
+        ν = physical_params(simcase).ν
+        problem.surface_export = [SurfaceExporter(problem, tag, fields; order, dir=surface_dir, ν, restart_time)
                                   for (tag, fields) in zip(name_tags, fieldexport)]
         for e in problem.surface_export
             @info "Surface export of $(e.tag): $(e.nnodes) nodes, fields $(e.fields), file $(e.file)"
@@ -286,7 +393,8 @@ end
 """
     export_fields(problem::FEProblem, simcase::SimulationCase, t, uh, ph)
 
-Write the surface export of time `t` (collective).
+Write the surface export of time `t` (collective), and log the lift and drag
+coefficients of the tags that export the force.
 """
 function export_fields(problem::FEProblem, simcase::SimulationCase, t::Float64, uh, ph)
     (; export_field, fieldexport, surface_format) = export_params(simcase)
@@ -294,7 +402,10 @@ function export_fields(problem::FEProblem, simcase::SimulationCase, t::Float64, 
     if surface_format == :csv
         export_fields_csv(problem, fieldexport, t, uh, ph)
     else
-        foreach(e -> write_step!(e, t, uh, ph), problem.surface_export)
+        for e in problem.surface_export
+            force = write_step!(e, t, uh, ph)
+            force === nothing || log_force(e, force, physical_params(simcase))
+        end
     end
     return nothing
 end

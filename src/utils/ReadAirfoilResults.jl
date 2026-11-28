@@ -11,6 +11,7 @@ export field_names
 export time_steps
 export read_field
 export time_average
+export force_history
 export spanwise_lines
 export span_average
 export surface_to_csv
@@ -20,6 +21,7 @@ export airfoil_surface
 export side_values
 export pressure_coefficient
 export friction_coefficient
+export force_coefficients
 export lift_drag
 export separation_point
 export airfoil_coefficients
@@ -59,7 +61,10 @@ at a time, so long runs fit in memory:
 
 - `s.nodes`, `s.normals`, `s.tangents`: 3 × N (z = 0 in 2D);
 - `s.times`: the exported times, `s.fields`: the exported fields;
-- `read_field(s, name, k)`: field `name` at the time step `k`.
+- `s.span`: extent of the faces along z in 3D, 1 in 2D;
+- `read_field(s, name, k)`: field `name` at the time step `k`;
+- `force_history(s)`: the forces computed by the solver (field `"force"`,
+  HDF5 only).
 """
 struct SurfaceData
     tag::String
@@ -69,6 +74,7 @@ struct SurfaceData
     tangents::Matrix{Float64}
     times::Vector{Float64}
     fields::Vector{String}
+    span::Float64
     source::Union{HDF5Source,CSVSource}
 end
 
@@ -86,12 +92,20 @@ Base.show(io::IO, s::SurfaceData) = print(io, "SurfaceData($(s.tag): $(size(s.no
 # Pad a D × N matrix to 3 × N.
 pad3(m::AbstractMatrix) = size(m, 1) == 3 ? Matrix{Float64}(m) : vcat(m, zeros(3 - size(m, 1), size(m, 2)))
 
+# Extent of the nodes along z in 3D, 1 in 2D. Used when the file does not
+# store the span: on a mesh periodic along z, the nodes of one end may be
+# missing, and the extent is then one spanwise spacing short.
+nodes_span(nodes::AbstractMatrix, D::Int) = D == 2 ? 1.0 : -(reverse(extrema(@view nodes[3, :]))...)
+
 function read_hdf5_surface(file::AbstractString)
     h5open(file) do f
         a = HDF5.attributes(f)
         fields = filter(!isempty, split(read(a["fields"]), ","))
-        SurfaceData(read(a["tag"]), read(a["dimension"]), pad3(read(f["nodes"])), pad3(read(f["normals"])),
-            pad3(read(f["tangents"])), read(f["time"]), String.(fields), HDF5Source(abspath(file)))
+        D = read(a["dimension"])
+        nodes = pad3(read(f["nodes"]))
+        span = haskey(a, "span") ? read(a["span"]) : nodes_span(nodes, D)
+        SurfaceData(read(a["tag"]), D, nodes, pad3(read(f["normals"])), pad3(read(f["tangents"])),
+            read(f["time"]), String.(fields), span, HDF5Source(abspath(file)))
     end
 end
 
@@ -133,7 +147,7 @@ function read_csv_surface(dir::AbstractString, tag::AbstractString)
     D = all(iszero, @view nodes[3, :]) ? 2 : 3
     fields = [f for f in ("uh", "ph", "friction") if haskey(files, f)]
     return SurfaceData(tag, D, pad3(nodes), pad3(normals), pad3(tangents), something(times, Float64[]),
-        fields, CSVSource(abspath(dir), files))
+        fields, nodes_span(nodes, D), CSVSource(abspath(dir), files))
 end
 
 "Names of the fields of `s`."
@@ -154,7 +168,8 @@ end
     read_field(s::SurfaceData, name, k)
 
 Field `name` at the time step `k`: a vector of the N nodes for `"ph"` and
-`"friction"`, a 3 × N matrix for `"uh"`.
+`"friction"`, a 3 × N matrix for `"uh"`, and for `"force"` the 3 × 2 matrix
+of the pressure and viscous forces on the tag (see [`force_history`](@ref)).
 """
 function read_field(s::SurfaceData, name::AbstractString, k::Integer)
     name in s.fields || throw(ArgumentError("field $name not exported for $(s.tag); fields: $(s.fields)"))
@@ -163,6 +178,7 @@ end
 
 function read_field(src::HDF5Source, s::SurfaceData, name, k)
     h5open(src.file) do f
+        name == "force" && return pad3(hcat(f["force_pressure"][:, k], f["force_viscous"][:, k]))
         name in SCALAR_FIELDS ? f[name][:, k] : pad3(f[name][:, :, k])
     end
 end
@@ -189,13 +205,38 @@ function time_average(s::SurfaceData, name::AbstractString; steps=eachindex(s.ti
 end
 
 """
+    force_history(s::SurfaceData; steps=eachindex(s.times))
+
+Force of the fluid on the tag at the time steps `steps`, as integrated by the
+solver over the faces (field `"force"` of `ExportParameters`, HDF5 export):
+
+- `pressure` = ∫_Γ -p n dΓ;
+- `viscous` = ∫_Γ ν (∇u + ∇uᵀ)·n dΓ;
+
+with `n` the unit normal from the body into the fluid, per unit density (the
+solver's density is 1). In 2D they are forces per unit depth; in 3D, forces
+on the whole tag (divide by `s.span` for forces per unit span). Returns
+`(; time, pressure, viscous)`, with `pressure` and `viscous` 3 × n matrices.
+"""
+function force_history(s::SurfaceData; steps=eachindex(s.times))
+    "force" in s.fields || throw(ArgumentError("the force is not exported for $(s.tag): " *
+                                               "export it with ExportParameters(fieldexport=[[..., \"force\"]])"))
+    k = collect(steps)
+    pressure, viscous = h5open(s.source.file) do f
+        pad3(read(f["force_pressure"])[:, k]), pad3(read(f["force_viscous"])[:, k])
+    end
+    return (; time=s.times[k], pressure, viscous)
+end
+
+"""
     surface_to_csv(s::SurfaceData, dir)
     surface_to_csv(file::AbstractString; dir=dirname(file))
 
 Write a surface export in the former CSV format: `<tag>_nodes_0.0.csv`,
 `<tag>_n_Γ_0.0.csv`, `<tag>_t_Γ_0.0.csv`, and `<tag>_<field>_<t>.csv` for
 every field and time step. Vectors have the columns `x, y, z`, scalars the
-column `p`, as the former export.
+column `p`, as the former export. The former format has no forces: the field
+`"force"` is not written.
 """
 function surface_to_csv(s::SurfaceData, dir::AbstractString)
     mkpath(dir)
@@ -203,7 +244,7 @@ function surface_to_csv(s::SurfaceData, dir::AbstractString)
     CSV.write(joinpath(dir, "$(s.tag)_nodes_0.0.csv"), vector_table(s.nodes))
     CSV.write(joinpath(dir, "$(s.tag)_n_Γ_0.0.csv"), vector_table(s.normals))
     CSV.write(joinpath(dir, "$(s.tag)_t_Γ_0.0.csv"), vector_table(s.tangents))
-    for name in s.fields, (k, t) in enumerate(s.times)
+    for name in filter(!=("force"), s.fields), (k, t) in enumerate(s.times)
         v = read_field(s, name, k)
         table = v isa AbstractVector ? DataFrame(p=v) : vector_table(v)
         CSV.write(joinpath(dir, "$(s.tag)_$(name)_$(t).csv"), table)
@@ -264,8 +305,9 @@ span_average(values::AbstractMatrix, lines) = reduce(hcat, [vec(sum(values[:, li
 
 The airfoil section seen by the post-processing: the spanwise lines of the
 wall nodes (one node per line in 2D), their (x, y) coordinates and normals,
-and the lines of the upper (`top`) and lower (`bottom`) sides, each sorted by
-x. Built by [`airfoil_surface`](@ref).
+and the lines of the upper (`top`) and lower (`bottom`) sides, each ordered
+along the chord from the leading edge to the trailing edge. Built by
+[`airfoil_surface`](@ref).
 """
 struct AirfoilSurface
     lines::Vector{Vector{Int}}
@@ -302,8 +344,14 @@ and each line is classified with its first node.
   is above a cubic line through the leading and trailing edges, whose slope
   at the trailing edge is set by `der_slope`; nodes whose normal has `n_y = 0`
   are left out. It misplaces the nodes near the trailing edge where the
-  cubic crosses the surface, and depends on α. Kept to reproduce former
-  results.
+  cubic crosses the surface, and depends on α. Kept to reproduce the former
+  split.
+
+Each side is ordered from the leading edge to the trailing edge by the
+chordwise coordinate ξ = x cos α - y sin α (the upper and lower surfaces are
+graphs over the chord, not over x: near the leading edge of a pitched
+airfoil, x is not monotonic along the surface). At equal ξ, the base of a
+blunt trailing edge normal to the chord, the nodes go towards the chord line.
 """
 function airfoil_surface(s::SurfaceData; α::Real, chord::Real=1.0, method::Symbol=:normal,
     der_slope::Real=-1.0, normal_tol::Real=0.1, tol::Real=1e-9)
@@ -327,10 +375,22 @@ function airfoil_surface(s::SurfaceData; α::Real, chord::Real=1.0, method::Symb
     else
         throw(ArgumentError("method must be :normal or :threshold, got $method"))
     end
-    top = top[sortperm(x[top])]
-    bottom = bottom[sortperm(x[bottom])]
-    return AirfoilSurface(lines, x, y, nx, ny, top, bottom, α, chord)
+    ξ, η = chord_frame(x, y, α)
+    # ξ rounded to 1e-12 c, so that the nodes of a base normal to the chord tie
+    # whatever the round-off, and are then ordered by their distance to it.
+    along_chord(side, towards_chord) =
+        side[sortperm(side; by=i -> (round(ξ[i] / (1e-12 * chord)), towards_chord * η[i]))]
+    return AirfoilSurface(lines, x, y, nx, ny, along_chord(top, -1), along_chord(bottom, 1), α, chord)
 end
+
+"""
+    chord_frame(x, y, α) -> (ξ, η)
+
+Coordinates in the frame of the chord of an airfoil with its leading edge at
+the origin, rotated by α: ξ along the chord, from the leading edge to the
+trailing edge, and η normal to it, towards the upper side.
+"""
+chord_frame(x, y, α::Real) = (x .* cosd(α) .- y .* sind(α), x .* sind(α) .+ y .* cosd(α))
 
 # Former threshold: the cubic y = a x³ + b x² + c x through the leading edge
 # (0, 0) and the trailing edge p2, with slope der at the trailing edge.
@@ -346,7 +406,8 @@ end
     side_values(surf::AirfoilSurface, values)
 
 Values of the section (one per spanwise line, e.g. from `span_average`) on
-the upper and lower sides, sorted by x: `(top, bottom)`.
+the upper and lower sides, from the leading edge to the trailing edge:
+`(top, bottom)`.
 """
 side_values(surf::AirfoilSurface, values::AbstractVector) = (values[surf.top], values[surf.bottom])
 
@@ -358,54 +419,110 @@ section_values(surf::AirfoilSurface, values::AbstractVector) =
 # ─────────────────────────────────────────────────────────────────────────────
 # Coefficients
 # ─────────────────────────────────────────────────────────────────────────────
-
-"Trapezoidal rule of y over the points x (in the given order)."
-trapz(x::AbstractVector, y::AbstractVector) =
-    sum((x[i+1] - x[i]) * (y[i+1] + y[i]) / 2 for i in 1:length(x)-1; init=0.0)
+#
+# The force of the fluid on the wall is the integral of the traction of the
+# stress σ = -p I + μ (∇u + ∇uᵀ), F = ∫_Γ σ·n dΓ, with n the unit normal from
+# the body into the fluid. With the free stream along x, the drag is F_x and
+# the lift F_y. The solver integrates it on the faces with the quadrature of
+# the FE fields (field "force"); without it, `lift_drag` integrates the
+# traction of the nodal values along the section.
 
 """
     pressure_coefficient(p; u0=1.0, rho=1.0, p_inf=0.0)
 
-Cp = (p - p∞) / (½ ρ u0²).
+Cp = (p - p∞) / (½ ρ u0²). The pressure of the solver is 0 at the outlet.
 """
 pressure_coefficient(p; u0::Real=1.0, rho::Real=1.0, p_inf::Real=0.0) = (p .- p_inf) ./ (0.5 * u0^2 * rho)
 
 """
     friction_coefficient(friction, μ; u0=1.0, rho=1.0)
 
-Cf = μ (∂u/∂n)·t / (½ ρ u0²), from the exported friction (∇uᵀ·n)·t, which is
-not multiplied by the viscosity. Its sign is that of the tangent t, which
-points downstream on the lower side and upstream on the upper side:
-[`airfoil_coefficients`](@ref) changes the sign on the upper side.
+Cf = μ (∂u/∂n)·t / (½ ρ u0²), from the exported friction (∂u/∂n)·t =
+(∇uᵀ·n)·t, which is not multiplied by the viscosity. On the no-slip wall it
+is the tangential traction of the viscous stress, t·μ(∇u + ∇uᵀ)·n: the other
+term, (∂u/∂t)·n, is a derivative along the wall, where u = 0. Its sign is
+that of the tangent t, which points downstream on the lower side and upstream
+on the upper side: [`airfoil_coefficients`](@ref) changes the sign on the
+upper side.
 """
 friction_coefficient(friction, μ::Real; u0::Real=1.0, rho::Real=1.0) = friction ./ (0.5 * u0^2 * rho) .* μ
 
 """
+    force_coefficients(pressure, viscous; u0=1.0, rho=1.0, chord=1.0, span=1.0)
+
+Lift and drag coefficients of the pressure and viscous forces on a wall
+(vectors of 2 or 3 components, for example the columns of
+[`force_history`](@ref)), with the free stream along x:
+
+    CD = F_x / (½ ρ u0² c b),    CL = F_y / (½ ρ u0² c b),
+
+with `c` the chord and `b` the span (1 in 2D, where the forces are per unit
+depth). Returns `(; CL, CD, CD_p, CD_f, CL_p, CL_f)`: the totals, and their
+pressure (`_p`) and viscous (`_f`) parts.
+"""
+function force_coefficients(pressure::AbstractVector, viscous::AbstractVector; u0::Real=1.0, rho::Real=1.0,
+    chord::Real=1.0, span::Real=1.0)
+
+    qS = 0.5 * rho * u0^2 * chord * span
+    CD_p, CL_p = pressure[1] / qS, pressure[2] / qS
+    CD_f, CL_f = viscous[1] / qS, viscous[2] / qS
+    return (; CL=CL_p + CL_f, CD=CD_p + CD_f, CD_p, CD_f, CL_p, CL_f)
+end
+
+"""
     lift_drag(surf::AirfoilSurface, cp_top, cp_bottom, cf_top, cf_bottom)
 
-Lift and drag coefficients of the section, by the trapezoidal rule over the
-nodes of each side (the free stream is along x, so the lift is the force
-along y and the drag the force along x):
+Lift and drag coefficients of the section from nodal values of Cp and Cf
+(Cf positive downstream on both sides) on the sides of `surf`, for the
+exports without the force: the integral of the traction over the closed
+polygon through the nodes, with the values linear between consecutive nodes.
+The polygon goes counterclockwise, along the lower side from the leading edge
+to the trailing edge and back along the upper side; the segments between the
+ends of the two sides close it at the trailing and leading edges. A segment
+of length L, direction of travel t and outward normal n adds
 
-- CL = (∫ Cp_bottom dx - ∫ Cp_top dx) / c;
-- CD_p = ∫ Cp_top dy - ∫ Cp_bottom dy, closed at the leading edge;
-- CD_f = ∫ Cf_top dx + ∫ Cf_bottom dx, with Cf positive downstream.
+    L (-Cp̄ n + Cf̄ t) / c,
 
-Returns `(CL, CD, CD_p, CD_f)`, CD = (CD_p + CD_f) / c.
+with Cp̄ and Cf̄ the means of the values at its ends (Cf̄ along t). The drag is
+the x component, the lift the y component.
+
+It approximates, to second order in the node spacing, the force that the
+solver integrates on the faces (see [`force_coefficients`](@ref)): the values
+are linear between the nodes, the friction at a node shared by two faces is
+that of one of them, the normal viscous stress 2μ ∂u_n/∂n (zero for a
+divergence-free velocity) is left out, and in 3D the values are averaged
+along each spanwise line with equal weights.
+
+Returns `(; CL, CD, CD_p, CD_f, CL_p, CL_f)`.
 """
 function lift_drag(surf::AirfoilSurface, cp_top, cp_bottom, cf_top, cf_bottom)
-    xt, yt = surf.x[surf.top], surf.y[surf.top]
-    xb, yb = surf.x[surf.bottom], surf.y[surf.bottom]
-    CL = (trapz(xb, cp_bottom) - trapz(xt, cp_top)) / surf.chord
-    CD_p = trapz(yt, cp_top) - trapz(yb, cp_bottom) + trapz([yb[1], yt[1]], [cp_bottom[1], cp_top[1]])
-    CD_f = trapz(xt, cf_top) + trapz(xb, cf_bottom)
-    return (CL, (CD_p + CD_f) / surf.chord, CD_p / surf.chord, CD_f / surf.chord)
+    # Counterclockwise: lower side LE → TE, upper side TE → LE. Along the upper
+    # side the travel is upstream, so its Cf (positive downstream) changes sign.
+    idx = [surf.bottom; reverse(surf.top)]
+    x, y = surf.x[idx], surf.y[idx]
+    cp = [cp_bottom; reverse(cp_top)]
+    cf = [cf_bottom; -reverse(cf_top)]
+    CD_p = CL_p = CD_f = CL_f = 0.0
+    n = length(idx)
+    for i in 1:n
+        j = mod1(i + 1, n) # the last segment closes the polygon at the leading edge
+        dx, dy = x[j] - x[i], y[j] - y[i]
+        p̄, f̄ = (cp[i] + cp[j]) / 2, (cf[i] + cf[j]) / 2
+        # L n = (dy, -dx), L t = (dx, dy)
+        CD_p -= p̄ * dy
+        CL_p += p̄ * dx
+        CD_f += f̄ * dx
+        CL_f += f̄ * dy
+    end
+    c = surf.chord
+    return (; CL=(CL_p + CL_f) / c, CD=(CD_p + CD_f) / c, CD_p=CD_p / c, CD_f=CD_f / c, CL_p=CL_p / c, CL_f=CL_f / c)
 end
 
 """
     separation_point(x, cf; x_min=0.25)
 
-First x ≥ `x_min` where Cf changes sign (x sorted), or 0.0 when there is none.
+First x ≥ `x_min` where Cf changes sign (x from the leading edge to the
+trailing edge), or 0.0 when there is none.
 """
 function separation_point(x::AbstractVector, cf::AbstractVector; x_min::Real=0.25)
     for i in 1:length(cf)-1
@@ -414,49 +531,92 @@ function separation_point(x::AbstractVector, cf::AbstractVector; x_min::Real=0.2
     return 0.0
 end
 
-"""
-    airfoil_coefficients(s::SurfaceData, surf::AirfoilSurface; μ, u0=1.0, rho=1.0, steps=eachindex(s.times), x_sep_min=0.25)
+# The method of the lift and drag: :integral (forces of the solver) or :nodes.
+function force_method(s::SurfaceData, forces::Symbol)
+    forces == :auto && return "force" in s.fields ? :integral : :nodes
+    forces in (:integral, :nodes) || throw(ArgumentError("forces must be :auto, :integral or :nodes, got $forces"))
+    return forces
+end
 
-Time- and span-averaged pressure and friction coefficients on both sides,
-and the lift and drag coefficients and separation point of the averaged
-fields. `μ` is the dynamic viscosity (ρ u0 c / Re). Returns a NamedTuple:
-`x_top, x_bottom, cp_top, cp_bottom, cf_top, cf_bottom, CL, CD, CD_p, CD_f, x_sep`.
-"""
-function airfoil_coefficients(s::SurfaceData, surf::AirfoilSurface; μ::Real, u0::Real=1.0, rho::Real=1.0,
-    steps=eachindex(s.times), x_sep_min::Real=0.25)
-
-    p = section_values(surf, time_average(s, "ph"; steps))
-    cp_top, cp_bottom = side_values(surf, pressure_coefficient(p; u0, rho))
-    if "friction" in s.fields
-        f = section_values(surf, time_average(s, "friction"; steps))
-        cf_top, cf_bottom = side_values(surf, friction_coefficient(f, μ; u0, rho))
-        cf_top = -cf_top # the tangent points upstream on the upper side
-    else
-        cf_top, cf_bottom = zeros(length(surf.top)), zeros(length(surf.bottom))
-    end
-    CL, CD, CD_p, CD_f = lift_drag(surf, cp_top, cp_bottom, cf_top, cf_bottom)
-    x_top, x_bottom = surf.x[surf.top], surf.x[surf.bottom]
-    return (; x_top, x_bottom, cp_top, cp_bottom, cf_top, cf_bottom, CL, CD, CD_p, CD_f,
-        x_sep=separation_point(x_top, cf_top; x_min=x_sep_min))
+# Time- and span-averaged Cf on both sides, positive downstream; zeros
+# without the friction.
+function friction_sides(s::SurfaceData, surf::AirfoilSurface, steps; μ, u0, rho)
+    "friction" in s.fields || return zeros(length(surf.top)), zeros(length(surf.bottom))
+    f = section_values(surf, time_average(s, "friction"; steps))
+    cf_top, cf_bottom = side_values(surf, friction_coefficient(f, μ; u0, rho))
+    return -cf_top, cf_bottom # the tangent points upstream on the upper side
 end
 
 """
-    coefficient_history(s::SurfaceData, surf::AirfoilSurface; μ, u0=1.0, rho=1.0, steps=eachindex(s.times), x_sep_min=0.25)
+    airfoil_coefficients(s::SurfaceData, surf::AirfoilSurface; μ, u0=1.0, rho=1.0, steps=eachindex(s.times), x_sep_min=0.25, forces=:auto)
+
+Pressure and friction coefficients on both sides, lift and drag coefficients
+and separation point, averaged over the time steps `steps` (and along the
+span in 3D). `μ` is the dynamic viscosity (ρ u0 c / Re).
+
+The lift and drag come from `forces`:
+- `:integral`: the forces that the solver integrated on the faces (field
+  `"force"`), averaged over `steps` (see [`force_coefficients`](@ref)): the
+  traction integral of the FE solution;
+- `:nodes`: the integral of the traction of the averaged nodal values along
+  the section (see [`lift_drag`](@ref)), an approximation;
+- `:auto` (default): `:integral` when the force is exported, `:nodes` otherwise.
+
+Returns a NamedTuple: `x_top, x_bottom` (x of the nodes), `xc_top, xc_bottom`
+(chordwise position ξ/c), `cp_top, cp_bottom, cf_top, cf_bottom` (from the
+leading edge to the trailing edge, Cf positive downstream), `CL, CD, CD_p,
+CD_f, CL_p, CL_f` (totals, pressure and viscous parts), `x_sep`, and `forces`
+(the method used).
+"""
+function airfoil_coefficients(s::SurfaceData, surf::AirfoilSurface; μ::Real, u0::Real=1.0, rho::Real=1.0,
+    steps=eachindex(s.times), x_sep_min::Real=0.25, forces::Symbol=:auto)
+
+    forces = force_method(s, forces)
+    p = section_values(surf, time_average(s, "ph"; steps))
+    cp_top, cp_bottom = side_values(surf, pressure_coefficient(p; u0, rho))
+    cf_top, cf_bottom = friction_sides(s, surf, steps; μ, u0, rho)
+    coefficients = if forces == :integral
+        h = force_history(s; steps)
+        force_coefficients(vec(mean(h.pressure; dims=2)), vec(mean(h.viscous; dims=2));
+            u0, rho, chord=surf.chord, span=s.span)
+    else
+        lift_drag(surf, cp_top, cp_bottom, cf_top, cf_bottom)
+    end
+    x_top, x_bottom = surf.x[surf.top], surf.x[surf.bottom]
+    ξ, _ = chord_frame(surf.x, surf.y, surf.α)
+    xc_top, xc_bottom = ξ[surf.top] ./ surf.chord, ξ[surf.bottom] ./ surf.chord
+    return (; x_top, x_bottom, xc_top, xc_bottom, cp_top, cp_bottom, cf_top, cf_bottom, coefficients...,
+        x_sep=separation_point(x_top, cf_top; x_min=x_sep_min), forces)
+end
+
+"""
+    coefficient_history(s::SurfaceData, surf::AirfoilSurface; μ, u0=1.0, rho=1.0, steps=eachindex(s.times), x_sep_min=0.25, forces=:auto)
 
 Lift and drag coefficients and separation point at each time step of
-`steps` (span-averaged in 3D). Returns a NamedTuple of vectors:
-`time, CL, CD, x_sep`.
+`steps` (span-averaged in 3D), with the forces of `forces` as in
+[`airfoil_coefficients`](@ref). With the forces of the solver, the
+coefficients of all the steps are read at once, and only the friction is read
+step by step, for the separation point. Returns a NamedTuple of vectors:
+`time, CL, CD, CD_p, CD_f, CL_p, CL_f, x_sep`.
 """
 function coefficient_history(s::SurfaceData, surf::AirfoilSurface; μ::Real, u0::Real=1.0, rho::Real=1.0,
-    steps=eachindex(s.times), x_sep_min::Real=0.25)
+    steps=eachindex(s.times), x_sep_min::Real=0.25, forces::Symbol=:auto)
 
-    n = length(steps)
-    CL, CD, x_sep = zeros(n), zeros(n), zeros(n)
-    for (i, k) in enumerate(steps)
-        c = airfoil_coefficients(s, surf; μ, u0, rho, steps=k:k, x_sep_min)
-        CL[i], CD[i], x_sep[i] = c.CL, c.CD, c.x_sep
+    forces = force_method(s, forces)
+    if forces == :integral
+        h = force_history(s; steps)
+        c = [force_coefficients(h.pressure[:, i], h.viscous[:, i]; u0, rho, chord=surf.chord, span=s.span)
+             for i in eachindex(h.time)]
+        x_top = surf.x[surf.top]
+        x_sep = [separation_point(x_top, first(friction_sides(s, surf, k:k; μ, u0, rho)); x_min=x_sep_min)
+                 for k in steps]
+    else
+        c = [airfoil_coefficients(s, surf; μ, u0, rho, steps=k:k, x_sep_min, forces) for k in steps]
+        x_sep = [ci.x_sep for ci in c]
     end
-    return (; time=s.times[steps], CL, CD, x_sep)
+    history(name) = [getfield(ci, name) for ci in c]
+    return (; time=s.times[collect(steps)], CL=history(:CL), CD=history(:CD), CD_p=history(:CD_p),
+        CD_f=history(:CD_f), CL_p=history(:CL_p), CL_f=history(:CL_f), x_sep)
 end
 
 

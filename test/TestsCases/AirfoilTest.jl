@@ -25,7 +25,7 @@ timep = TimeParameters(t0=t0,dt=dt,tF=tF, time_window=(1*dt,2*dt))
 
 physicalp = PhysicalParameters(Re=Re)
 solverp = SolverParameters(M=2,Number_Skip_Expansion=2)
-exportp = ExportParameters(printinitial=false,printmodel=false,name_tags=["airfoil"], fieldexport=[["uh","ph","friction"]])
+exportp = ExportParameters(printinitial=false,printmodel=false,name_tags=["airfoil"], fieldexport=[["uh","ph","friction","force"]])
 
 
 meshp= MeshParameters(rank_partition,D,airfoil_mesh_file)

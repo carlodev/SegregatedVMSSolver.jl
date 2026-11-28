@@ -362,6 +362,31 @@ Executed on 2026-11-26, one commit per item. `check.jl --level exact` passes on 
    - `CheckpointTests`: TGV2D on 4 parts, 8 steps straight against 3 steps + checkpoint + restart: velocity, pressure and history own values bitwise identical (the ghost entries of the history, never read, may differ).
    - The SEM part (eddies and random state) is not covered by a test.
 8. **FFTW in a package extension** (`13338bf`): only `compute_PSD` needs it, and it moves to `ext/SegregatedVMSSolverFFTWExt.jl` (`using FFTW` loads it). ScatteredInterpolation and Trapz are no longer used (nearest neighbours with NearestNeighbors, trapezoidal rule in three lines) and are removed.
+9. **[!] Forces on the wall** (after Phase 3, 2026-11-26).
+   - **Before:** CL and CD came only from the post-processing, with the trapezoidal rule on the nodal values of each side sorted by x: CL = (∫ Cp_lower dx − ∫ Cp_upper dx)/c, CD = (∫ Cp_upper dy − ∫ Cp_lower dy + LE segment + ∫ Cf dx)/c. It left out the friction lift, the normal viscous stress, the trailing-edge segment (and the leading-edge one in CL), and it ordered the nodes by x, which is not their order along a pitched airfoil near the leading edge.
+   - **Solver:** the field `"force"` of `fieldexport` (HDF5 only) integrates at every step F = ∫_Γ (−p n + ν(∇u + ∇uᵀ)·n) dΓ on the faces, with the FE quadrature, as `compute_airfoil_forces` in VMSAdjoint.jl. It writes `force_pressure[c,t]`, `force_viscous[c,t]` and the attributes `span`, `nu`, and logs CL and CD. The integral uses the tagged faces without ghosts. The parts reduce Float64 values only, never a `VectorValue`, which would need a custom MPI op.
+   - **Post-processing:** `airfoil_coefficients` and `coefficient_history` take CL, CD and their pressure/viscous parts from these forces (`forces=:integral`, the default when present); `force_history`, `force_coefficients`. Without the force (`:nodes`), `lift_drag` integrates the traction −Cp n + Cf t on the closed polygon through the nodes, with the sides ordered by the chordwise coordinate ξ.
+   - **Bug found on the way:** `SurfaceExporter` failed on a part without faces of the tag (an untyped empty comprehension gave `CellPoint` a `Vector{Any}`), i.e. on most parts of a real airfoil run. The test exported the whole boundary of a box, which every part touches.
+   - **Validation:** analytic forces on the box (whole boundary and the face y = 0, on 2 of 4 parts), D = 2, 3, Q1, Q2, with `with_debug` and on 4 MPI ranks. On the DU89 2D run: the pressure part of the nodal integral equals the FE integral to all digits (Q1: the pressure is linear on the faces); the tangential viscous force matches the nodal friction to 0.04–0.3%; viscous total = tangential + normal to 1e-15 (the (∂u/∂t)·n term vanishes on the strongly imposed no-slip wall).
+     - Averages over the first 48 steps of the Q1 run (Re = 1000, dt = 0.01, t ≤ 0.47):
+
+       | | FE integral | nodal, corrected | former |
+       |---|---|---|---|
+       | CL | 0.30819 | 0.30770 (−0.16%) | 0.30275 (−1.77%) |
+       | CD | 0.32131 | 0.31783 (−1.08%) | 0.31835 (−0.92%) |
+
+       The CD gap of both nodal formulas is mostly the normal viscous stress 2ν ∂u_n/∂n = 2ν div u, which the nodal friction cannot hold. On this start-up, |div u| on the wall is 29% of |∂u_t/∂n|.
+     - Q2 (3 steps): the pressure drag of the nodal integral is within 0.02% of the FE integral (the former formula: 0.2%).
+   - **Seen in the force log:** the 2D example setup (DU89, BL restart, θ = 0.5, dt = 0.01) has an odd–even oscillation of the wall shear: the viscous CD flips between about +60 and −60 at every step (±230 on Q2), still at t = 0.47. Investigated, see below.
+10. **[!] Odd–even wall shear and the inflow ramp** (investigated 2026-11-26, not fixed). 2D DU89, Re = 1000, dt = 0.01, Q1, 4 MPI ranks.
+    - **Mechanism:** θ = 0.5 (Crank–Nicolson, the scheme's value) does not damp stiff modes. The first cells on the wall are h ≈ 2.5e-6 c thick (a mesh for high Re), so ν dt/h² ≈ 1.6e6 and the wall-normal diffusion mode is multiplied by −0.9999994 per step. Any excitation of it flips sign at every step and does not decay. A diagnostic run at θ = 0.55 (not a fix: 0.55 is VMSAdjoint's coupled solver) damped it by 0.82 per step, the predicted −(1−θ)/θ.
+    - **Excitation at the start:** the impulsive start from `BL_DU89_2D_A1_M.csv` (a quadratic profile for Re = 500k, without pressure) is far from the discrete near-wall balance, so the mode starts at ±60 in viscous CD. Smooth part: 0.13–0.5, as expected.
+    - **Ramp from rest** (u0 = 0, `t_endramp`): the wall mode is gone if the ramp reaches the solver smoothly. With the matrices and vectors updated at every step (`matrix_freq_update=1`), the odd–even part of the viscous CD is 1e-5 to 4e-4 after the ramp.
+    - **Bug found, stale Dirichlet data:** `Vec_Auu`, `Vec_Aup`, `Vec_Apu` and `Vec_App` (the Dirichlet contributions) are assembled with `U(t)` only at the matrix updates (`update_all_matrices_vectors!`). Between updates the momentum and continuity right-hand sides use inflow values up to `matrix_freq_update − 1` steps old.
+      - With the default `matrix_freq_update=10`, the ramp reaches the solver as a staircase: CD_p jumps to +3.4 and −1.5 at every update, against the smooth 0.22 acceleration force.
+      - After the ramp it leaves an undamped wall mode of ±0.019 in viscous CD (18% of the mean).
+      - The SEM inflow is affected the same way: its fluctuations change the solution only every `matrix_freq_update` steps.
+    - **Proposed fix:** refresh the four Dirichlet vectors at every step with `U(tₙ₊₁)` and the frozen advection velocity, keeping the matrices on `matrix_freq_update`, assembled on the cells next to Dirichlet faces. Optionally, a smooth ramp, e.g. (1 − cos(πt/T))/2, so the acceleration force does not jump at `t_endramp`.
 
 ### Phase 4: not scheduled yet
 

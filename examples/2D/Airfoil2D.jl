@@ -27,9 +27,9 @@ solver_options = " -vel_ksp_type gmres -vel_pc_type gamg -vel_ksp_rtol 1.e-4 -ve
 
 physicalp = PhysicalParameters(Re=Re)
 solverp = SolverParameters(matrix_freq_update=10,M=10,Number_Skip_Expansion=1e5,petsc_options=solver_options)
-# Surface export of the airfoil wall: Results/airfoil.h5, read by
-# examples/PostProcessing/AirfoilPostProcessing.jl
-exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["uh","ph","friction"]])
+# Surface export of the airfoil wall, with the pressure and viscous force on
+# it: Results/airfoil.h5, read by examples/PostProcessing/AirfoilPostProcessing.jl
+exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["uh","ph","friction","force"]])
 
 
 meshp= MeshParameters(rank_partition,D,airfoil_mesh_file)
