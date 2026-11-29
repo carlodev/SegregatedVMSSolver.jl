@@ -38,7 +38,7 @@ function tests_cases(backend)
 
 
     @testset "Create Cases" begin
-      setup_test_case(turbulent_airfoil_test(false), distribute)
+      setup_test_case(turbulent_airfoil_test(), distribute)
       setup_test_case(airfoil_test(), distribute)
       setup_test_case(cylinder_test(), distribute)
       setup_test_case(liddriven_test(), distribute)

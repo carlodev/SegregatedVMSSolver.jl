@@ -9,7 +9,7 @@ using SegregatedVMSSolver.SolverOptions
 
 
 
-function turbulent_airfoil_test(create_sem_boundary)
+function turbulent_airfoil_test()
 
 t0 =0.0
 
@@ -38,7 +38,7 @@ Vboxinfo = VirtualBox((-1,1), (0.0,0.2); σ=0.0125)
 @test typeof(Vboxinfo.N) == Int64
 
 
-turbulencep= TurbulenceParameters(TI, Vboxinfo, physicalp, create_sem_boundary)
+turbulencep= TurbulenceParameters(TI, Vboxinfo, physicalp)
 
 
 solverp = SolverParameters(M=2,Number_Skip_Expansion=2)

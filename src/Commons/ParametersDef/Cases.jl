@@ -191,30 +191,31 @@ fe_order(simcase::SimulationCase) = simcase.sprob.method.order
 
 
 """
-    compute_fluctuation(x,t, simcase::SimulationCase)
+    compute_fluctuation(x::VectorValue, t, turbulencep::TurbulenceParameters, u_in_mag)
 
-For the point x, at the time t it computes the velocity fluctuations in all the direction. Each time the time t is increased the Eddy are convected.
-The time informations are coded in the VirtualBox.
+Velocity fluctuation of the synthetic eddies at the point `x` and time `t`,
+zero away from the boundary where the eddies enter (`on_sem_boundary`). The
+eddies cross the plane x = 0 of the virtual box: the fluctuation depends on
+the y and z of the point only. The first call at a later `t` convects the
+eddies; the virtual box keeps the time.
 """
-function compute_fluctuation(x, t, (TurbulenceInlet, Eddies, u_in_mag, Vboxinfo, Re_stress, D, R))
-   u_fluct = zeros(D)
-   
-   R_tol = 0.01
+function compute_fluctuation(x::VectorValue{D}, t, turbulencep::TurbulenceParameters, u_in_mag) where D
+    (; Domain, Eddies, Vboxinfo, Re_stress) = turbulencep
+    on_sem_boundary(x, Domain) || return zero(x)
 
+    xplane = [0.0, x[2], D == 3 ? x[3] : 0.0]
+    # Exact shortcut: an eddy acts within σ of its centre only.
+    reached_by_eddies(xplane, Vboxinfo) || return zero(x)
 
+    u = compute_fluct(xplane, t, Eddies, u_in_mag, Vboxinfo, Re_stress)
+    u[1] -= u_in_mag # compute_fluct adds the convective velocity to the x component
+    return VectorValue(ntuple(i -> u[i], Val(D)))
+end
 
-   if x[1]< 0.0 &&  R^2 - R_tol < x[1].^2 + x[2].^2 < R^2 + R_tol
-
-        xplane = [x...]
-        if D == 2
-            xplane = [xplane..., 0.0]
-        end
-
-        xplane[1] = 0.0 #As the inlet was a vertical plane, reduce the dimensions of virtual box
-        u_fluct = compute_fluct(xplane, t, Eddies, u_in_mag, Vboxinfo, Re_stress)
-        u_fluct[1] = u_fluct[1] - u_in_mag #remove the inlet velocity component
-        end 
-
-    return VectorValue(u_fluct[1:D]...)
-
+# The eddy centres stay in the virtual box, from Y_start to Y_end and from
+# Z_start to Z_end, and their shape functions are zero farther than σ.
+function reached_by_eddies(xplane, vbox)
+    (; σ, Y_start, Y_end, Z_start, Z_end) = vbox
+    return Y_start - σ[2] <= xplane[2] <= Y_end + σ[2] &&
+           Z_start - σ[3] <= xplane[3] <= Z_end + σ[3]
 end

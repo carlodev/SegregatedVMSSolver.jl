@@ -34,37 +34,56 @@ function PhysicalParameters(Re::Int64)
 end
 
 
+# The shape of the inlet, where the eddies enter: the tag `inlet`.
+
+"""
+    ArcInlet(; R=6.0)
+
+The inlet is an arc of radius `R` centred at the origin, as in a C-mesh around
+an airfoil. The eddies enter on its upstream half, x < 0.
+"""
+@with_kw struct ArcInlet <: TurbulenceDomain
+    R::Float64 = 6.0
+end
+
+"""
+    PlaneInlet(; x_inlet, tol=1e-6)
+
+The inlet is the plane x = `x_inlet`, as in a box domain. The eddies enter at
+the nodes closer than `tol` to it.
+"""
+@with_kw struct PlaneInlet <: TurbulenceDomain
+    x_inlet::Float64
+    tol::Float64 = 1e-6
+end
+
+"""
+    on_sem_boundary(x, domain::TurbulenceDomain)
+
+True when the point `x` is on the inlet of `domain`, where the eddies enter.
+"""
+on_sem_boundary(x, d::ArcInlet) = x[1] < 0.0 && d.R^2 - 0.01 < x[1]^2 + x[2]^2 < d.R^2 + 0.01
+on_sem_boundary(x, d::PlaneInlet) = abs(x[1] - d.x_inlet) < d.tol
+
+
 @with_kw mutable struct TurbulenceParameters{T<:TurbulenceDomain} <: UserParameters
     TI::Float64=0.0
     Re_stress::Matrix=zeros(3,3)
     Eddies::Vector=zeros(3) #Vector{SemEddy} when turbulence at the inlet is active, this is just a placeholder
     Vboxinfo=nothing
     TurbulenceInlet::Bool= (TI==0.0) ? false : true
-    Domain::T=Inlet(false)
-    R::Float64 = (typeof(Domain)==Inlet) ? 6.0 : Domain.SEM_Boundary_Distance ## radius of the curvature of the SEM domain
-end
-
-@with_kw mutable struct Internal <: TurbulenceDomain
-    SEM_Boundary_Distance::Real = 1.0
-    Create_SEM_Boundary::Bool = true
-end
-
-@with_kw mutable struct Inlet <: TurbulenceDomain
-    Create_SEM_Boundary::Bool = false
-end
-
-function TurbulenceParameters(TI::Float64, Vboxinfo::VirtualBox, physicalp::PhysicalParameters, Create_SEM_Boundary::Bool=false)
-    Domain = Inlet()
-
-    if Create_SEM_Boundary
-        Domain = Internal()
-    end
-
-    TurbulenceParameters(TI, Vboxinfo,physicalp,Domain)
+    Domain::T=ArcInlet()
 end
 
 
-function TurbulenceParameters(TI::Float64, Vboxinfo::VirtualBox, physicalp::PhysicalParameters, Domain::TurbulenceDomain; seed = 1234)
+"""
+    TurbulenceParameters(TI, Vboxinfo, physicalp, Domain=ArcInlet(); seed=1234)
+
+Synthetic-eddy inflow of turbulence intensity `TI`, with the eddies in the
+virtual box `Vboxinfo`, entering at the inlet of shape `Domain`: `ArcInlet`
+or `PlaneInlet`.
+"""
+function TurbulenceParameters(TI::Float64, Vboxinfo::VirtualBox, physicalp::PhysicalParameters, Domain::TurbulenceDomain=ArcInlet(); seed = 1234)
     @assert TI>0.0 "Turbulence Intensity Value must be >0.0" 
     Random.seed!(seed)
     Re_stress, Eddies = initialize_eddies(physicalp.u_in_mag, TI, Vboxinfo)

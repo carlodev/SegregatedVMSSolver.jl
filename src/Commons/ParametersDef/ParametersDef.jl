@@ -50,8 +50,9 @@ export SolverParameters
 export MeshInfo
 export MeshParameters
 export TurbulenceDomain
-export Internal
-export Inlet
+export ArcInlet
+export PlaneInlet
+export on_sem_boundary
 export GmshMeshParams
 export CartesianMeshParams
 export ExportParameters
