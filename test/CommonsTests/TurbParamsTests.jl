@@ -14,9 +14,8 @@ const meshfile = joinpath(@__DIR__, "..", "..", "models", "sd7003s_3D_simple.msh
 
 # Airfoil case; with `domain`, a synthetic-eddy inflow entering there. The
 # mesh is not read.
-function airfoil_case(domain=nothing; D=3)
+function airfoil_case(domain=nothing; D=3, timep=TimeParameters(0.0, 0.1, 1.0))
     physicalp = PhysicalParameters(Re=1000)
-    timep = TimeParameters(0.0, 0.1, 1.0)
     solverp = SolverParameters(M=2)
     exportp = ExportParameters(printmodel=false)
     simparams = if domain === nothing
@@ -104,6 +103,35 @@ function main(distribute)
         # Without eddies, u_SEM is the free stream, also on the inlet arc.
         u_free, u_SEM, _ = boundary_velocities(airfoil_case())
         @test u_SEM(t)(VectorValue(-6.0, 0.0, 0.1)) == u_free(t)(VectorValue(-6.0, 0.0, 0.1))
+    end
+
+    @testset "Inflow ramp" begin
+        # The ramp goes from 0 at t0 = 1 to 1 at t_endramp = 3, at s = (t - 1)/2.
+        x_in = VectorValue(-4.0, 0.1, 0.1)
+        for (ramp_type, shape) in ((:linear, s -> s), (:sin, s -> (1 - cospi(s)) / 2))
+            timep = TimeParameters(t0=1.0, dt=0.1, tF=5.0, t_endramp=3.0, ramp_type=ramp_type)
+            u_free, u_SEM, _ = boundary_velocities(airfoil_case(PlaneInlet(x_inlet=-4.0); timep))
+            @test u_free(1.0)(x_in) == zero3
+            @test u_SEM(1.0)(x_in) == zero3
+            @test u_free(1.5)(x_in) ≈ VectorValue(shape(0.25), 0.0, 0.0)
+            @test u_free(2.0)(x_in) ≈ VectorValue(0.5, 0.0, 0.0)
+            @test u_free(3.0)(x_in) == VectorValue(1.0, 0.0, 0.0)
+            @test u_free(4.0)(x_in) == VectorValue(1.0, 0.0, 0.0)
+        end
+
+        # The sin ramp has zero slope at both ends.
+        r(t) = SegregatedVMSSolver.CreateProblem.ramp_factor(t, 1.0, 3.0, :sin)
+        δ = 1e-4
+        @test r(1.0 + δ) < 1e-7
+        @test 1 - r(3.0 - δ) < 1e-7
+        @test r(2.0) ≈ 0.5
+
+        # Without t_endramp the inflow is u_in from t0 on.
+        timep = TimeParameters(t0=1.0, dt=0.1, tF=5.0)
+        u_free, _, _ = boundary_velocities(airfoil_case(; timep))
+        @test u_free(1.0)(VectorValue(-6.0, 0.0, 0.1)) == VectorValue(1.0, 0.0, 0.0)
+
+        @test_throws AssertionError TimeParameters(t0=0.0, dt=0.1, tF=1.0, ramp_type=:cubic)
     end
 end
 

@@ -7,11 +7,13 @@ abstract type TurbulenceDomain end
     dt::Float64
     tF::Float64
     t_endramp::Float64 = t0
+    ramp_type::Symbol = :linear # shape of the inflow ramp from t0 to t_endramp: :linear, or :sin, (1 - cos(πs))/2 with s = (t - t0)/(t_endramp - t0)
     time_window::Tuple{Float64,Float64} = (t0,t0)
     time_average::Bool = (time_window[1]==time_window[2]) ? false : true
     @assert t0<tF "t0 = $t0, tF = $tF, condition t0<tF not satisfied"
     @assert time_window[1] >= t0 && time_window[2] <= tF "time_window exceeds time limits: t0 = $t0, tF = $tF, time_window=$(time_window)"
     @assert t0<=t_endramp<tF "$(t_endramp) not valid"
+    @assert ramp_type in (:linear, :sin) "ramp_type must be :linear or :sin, got $ramp_type"
 end
 
 function TimeParameters(t0::Float64,dt::Float64,tF::Float64)

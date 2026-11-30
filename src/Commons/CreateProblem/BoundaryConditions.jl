@@ -1,19 +1,35 @@
 """
+    ramp_factor(t, t0, t_endramp, ramp_type)
+
+The factor of the inflow velocity at time `t`: 0 up to `t0`, 1 from
+`t_endramp` on, and in between a function of s = (t - t0)/(t_endramp - t0):
+s for `ramp_type = :linear`, (1 - cos(πs))/2 for `:sin`. The `:sin` ramp has
+zero slope at both ends, so the acceleration of the inflow does not jump at
+`t0` and at `t_endramp`. With `t_endramp = t0` the factor is 1 from `t0` on.
+"""
+function ramp_factor(t::Real, t0::Real, t_endramp::Real, ramp_type::Symbol)
+    t >= t_endramp && return 1.0
+    t <= t0 && return 0.0
+    s = (t - t0) / (t_endramp - t0)
+    return ramp_type === :sin ? (1 - cospi(s)) / 2 : s
+end
+
+"""
     boundary_velocities(simcase::VelocityBoundaryCase)
 
 The velocities `u_free`, `u_SEM` and `u_wall` of the boundaries, functions of
-`(x, t)` and of `t`. `u_free` is `u_in`, ramped linearly from 0 at t = 0 to
-`t_endramp`; `u_SEM` adds the eddies, with the same ramp, where they enter
-(see `compute_fluctuation`); `u_wall` is zero.
+`(x, t)` and of `t`. `u_free` is `u_in`, ramped from 0 at `t0` to `u_in` at
+`t_endramp` (see `ramp_factor`); `u_SEM` adds the eddies, with the same ramp,
+where they enter (see `compute_fluctuation`); `u_wall` is zero.
 """
 function boundary_velocities(simcase::VelocityBoundaryCase)
-    (; t_endramp) = time_params(simcase)
+    (; t0, t_endramp, ramp_type) = time_params(simcase)
     (; u_in, u_in_mag) = physical_params(simcase)
     turbulencep = turbulence_params(simcase)
     D = space_dim(simcase)
 
     u_in_D = VectorValue(Float64.(u_in[1:D])...)
-    ramp(t) = (t < t_endramp) ? t/t_endramp : 1.0
+    ramp(t) = ramp_factor(t, t0, t_endramp, ramp_type)
 
     u_free(x, t) = ramp(t) * u_in_D
     u_free(t::Real) = x -> u_free(x,t)

@@ -15,10 +15,12 @@ tF = 10.0
 timep = TimeParameters(t0,dt,tF)
 ```
 The user can also specify a `time_window::Tuple{Float64,Float64}` where to compute the average flow-field.
-The user can specify a `t_endramp`, the boundary-velocity is then increased from 0.0 up to the target value following a linear law from `t0` up to `t_endramp`, it increases stability.
+The user can specify a `t_endramp`, the boundary-velocity is then increased from 0.0 at `t0` up to the target value at `t_endramp`, it increases stability. `ramp_type` sets the shape of the ramp, as a function of `s = (t - t0)/(t_endramp - t0)`:
+- `:linear` (default): `s`;
+- `:sin`: `(1 - cos(πs))/2`. Its slope is zero at both ends, so the acceleration of the inflow does not jump at `t0` and at `t_endramp`.
 
 ```julia
-TimeParameters(t0=t0,dt=dt,tF=tF, t_endramp=2.0, time_window=(5.0,10.0))
+TimeParameters(t0=t0,dt=dt,tF=tF, t_endramp=2.0, ramp_type=:sin, time_window=(5.0,10.0))
 ```
 
 ### PhysicalParameters

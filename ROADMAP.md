@@ -386,7 +386,7 @@ Executed on 2026-11-26, one commit per item. `check.jl --level exact` passes on 
       - With the default `matrix_freq_update=10`, the ramp reaches the solver as a staircase: CD_p jumps to +3.4 and −1.5 at every update, against the smooth 0.22 acceleration force.
       - After the ramp it leaves an undamped wall mode of ±0.019 in viscous CD (18% of the mean).
       - The SEM inflow is affected the same way: its fluctuations change the solution only every `matrix_freq_update` steps.
-    - **Proposed fix:** refresh the four Dirichlet vectors at every step with `U(tₙ₊₁)` and the frozen advection velocity, keeping the matrices on `matrix_freq_update`, assembled on the cells next to Dirichlet faces. Optionally, a smooth ramp, e.g. (1 − cos(πt/T))/2, so the acceleration force does not jump at `t_endramp`.
+    - **Proposed fix:** refresh the four Dirichlet vectors at every step with `U(tₙ₊₁)` and the frozen advection velocity, keeping the matrices on `matrix_freq_update`, assembled on the cells next to Dirichlet faces. Optionally, a smooth ramp, e.g. (1 − cos(πt/T))/2, so the acceleration force does not jump at `t_endramp`: available since 2026-11-30 as `TimeParameters(ramp_type=:sin)`; the ramp now also starts at `t0` instead of t = 0.
 
 ### Phase 4: not scheduled yet
 
