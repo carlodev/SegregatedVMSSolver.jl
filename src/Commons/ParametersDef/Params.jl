@@ -68,6 +68,22 @@ on_sem_boundary(x, d::ArcInlet) = x[1] < 0.0 && d.R^2 - 0.01 < x[1]^2 + x[2]^2 <
 on_sem_boundary(x, d::PlaneInlet) = abs(x[1] - d.x_inlet) < d.tol
 
 
+"""
+    SEMCounters
+
+Work of `compute_fluctuation` on this process since the counters were
+created: the evaluations on the inlet where the eddies enter
+(`inlet_points`), those within reach of the eddies (`reached_points`), where
+the fluctuation is computed, and the time spent computing it in nanoseconds
+(`fluct_ns`). Gridap evaluates the inflow at every node of every Dirichlet
+cell: a node shared by k cells counts k times.
+"""
+Base.@kwdef mutable struct SEMCounters
+    inlet_points::Int = 0
+    reached_points::Int = 0
+    fluct_ns::Int = 0
+end
+
 @with_kw mutable struct TurbulenceParameters{T<:TurbulenceDomain} <: UserParameters
     TI::Float64=0.0
     Re_stress::Matrix=zeros(3,3)
@@ -75,6 +91,7 @@ on_sem_boundary(x, d::PlaneInlet) = abs(x[1] - d.x_inlet) < d.tol
     Vboxinfo=nothing
     TurbulenceInlet::Bool= (TI==0.0) ? false : true
     Domain::T=ArcInlet()
+    counters::SEMCounters=SEMCounters()
 end
 
 

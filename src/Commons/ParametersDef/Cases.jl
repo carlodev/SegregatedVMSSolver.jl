@@ -197,20 +197,50 @@ Velocity fluctuation of the synthetic eddies at the point `x` and time `t`,
 zero away from the boundary where the eddies enter (`on_sem_boundary`). The
 eddies cross the plane x = 0 of the virtual box: the fluctuation depends on
 the y and z of the point only. The first call at a later `t` convects the
-eddies; the virtual box keeps the time.
+eddies, unless `convect_inflow_eddies!` did; the virtual box keeps the time.
+The evaluations and the time spent go to `turbulencep.counters`, see
+`SEMCounters`.
 """
 function compute_fluctuation(x::VectorValue{D}, t, turbulencep::TurbulenceParameters, u_in_mag) where D
-    (; Domain, Eddies, Vboxinfo, Re_stress) = turbulencep
+    (; Domain, Eddies, Vboxinfo, Re_stress, counters) = turbulencep
     on_sem_boundary(x, Domain) || return zero(x)
+    counters.inlet_points += 1
 
     xplane = [0.0, x[2], D == 3 ? x[3] : 0.0]
     # Exact shortcut: an eddy acts within σ of its centre only.
     reached_by_eddies(xplane, Vboxinfo) || return zero(x)
+    counters.reached_points += 1
 
     # compute_fluct adds the convective velocity to the x component; its result
     # is immutable (an SVector) from SyntheticEddyMethod 0.5.
+    start = time_ns()
     u = compute_fluct(xplane, t, Eddies, u_in_mag, Vboxinfo, Re_stress)
+    counters.fluct_ns += Int(time_ns() - start)
     return VectorValue(ntuple(i -> i == 1 ? u[1] - u_in_mag : u[i], Val(D)))
+end
+
+"""
+    convect_inflow_eddies!(turbulencep::TurbulenceParameters, t, u_in_mag) -> Int
+
+Convect the eddies to time `t` at the speed `u_in_mag`, as `compute_fluct`
+does at its first call at a later time, and return how many left the virtual
+box and re-entered it. Nothing moves if `t` is not after the time of the
+virtual box.
+"""
+function convect_inflow_eddies!(turbulencep::TurbulenceParameters, t, u_in_mag)
+    (; Eddies, Vboxinfo) = turbulencep
+    t > Vboxinfo.T || return 0
+    dt = Float64(t - Vboxinfo.T)
+    U₀ = Float64(u_in_mag)
+    n_reentered = 0
+    for i in eachindex(Eddies)
+        # convect_eddy moves the eddy to xᵢ + dt U₀, or back into the box
+        # when that is at X_end or beyond.
+        n_reentered += Eddies[i].xᵢ[1] + dt * U₀ >= Vboxinfo.X_end
+        Eddies[i] = convect_eddy(dt, Eddies[i], U₀, Vboxinfo)
+    end
+    Vboxinfo.T = t
+    return n_reentered
 end
 
 # The eddy centres stay in the virtual box, from Y_start to Y_end and from

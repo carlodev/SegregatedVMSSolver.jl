@@ -29,6 +29,8 @@ export Periodic
 export create_new_case
 export printstructure
 export compute_fluctuation
+export convect_inflow_eddies!
+export SEMCounters
 
 export time_params
 export physical_params

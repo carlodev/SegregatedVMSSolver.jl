@@ -6,6 +6,7 @@ using PartitionedArrays
 using SyntheticEddyMethod
 using Gridap: VectorValue
 using LinearAlgebra: norm
+using Random
 
 using SegregatedVMSSolver.ParametersDef
 using SegregatedVMSSolver.CreateProblem: boundary_velocities, create_boundary_conditions
@@ -79,6 +80,40 @@ function main(distribute)
         u2 = compute_fluctuation(VectorValue(-4.0, 0.1), t, tp2, 1.0)
         @test u2 isa VectorValue{2,Float64}
         @test u2 == VectorValue(sem(tp2, t, 0.1, 0.0)[1:2]...)
+    end
+
+    @testset "Eddy convection and counters" begin
+        # The explicit convection moves the eddies as the lazy one of
+        # compute_fluct: the same draws for the re-entering eddies (from the
+        # box RNG, or the global one before SyntheticEddyMethod 0.5).
+        tp = turbulence_params(airfoil_case(PlaneInlet(x_inlet=-4.0)))
+        tp_lazy = deepcopy(tp)
+        x_before = [e.xᵢ[1] for e in tp.Eddies]
+        t1 = 0.5 # dt U₀ = 0.5, a third of the box length 31σ
+
+        Random.seed!(7)
+        n_reentered = convect_inflow_eddies!(tp, t1, 1.0)
+        Random.seed!(7)
+        compute_fluct([0.0, 0.1, 0.1], t1, tp_lazy.Eddies, 1.0, tp_lazy.Vboxinfo, tp_lazy.Re_stress)
+        @test [e.xᵢ for e in tp.Eddies] == [e.xᵢ for e in tp_lazy.Eddies]
+        @test [e.ϵᵢ for e in tp.Eddies] == [e.ϵᵢ for e in tp_lazy.Eddies]
+        @test tp.Vboxinfo.T == t1
+        # The others moved by dt U₀.
+        @test 0 < n_reentered < length(tp.Eddies)
+        @test length(tp.Eddies) - n_reentered == count(i -> tp.Eddies[i].xᵢ[1] == x_before[i] + t1 * 1.0, eachindex(x_before))
+        # Nothing moves at the same time or earlier.
+        @test convect_inflow_eddies!(tp, t1, 1.0) == 0
+        @test convect_inflow_eddies!(tp, 0.1, 1.0) == 0
+        @test [e.xᵢ for e in tp.Eddies] == [e.xᵢ for e in tp_lazy.Eddies]
+
+        # The counters: two inlet points, one within reach of the eddies.
+        tp.counters = SEMCounters()
+        compute_fluctuation(VectorValue(-4.0, 0.1, 0.1), t1, tp, 1.0)
+        compute_fluctuation(VectorValue(-4.0, 3.0, 0.1), t1, tp, 1.0) # out of reach
+        compute_fluctuation(VectorValue(-3.0, 0.1, 0.1), t1, tp, 1.0) # off the inlet
+        @test tp.counters.inlet_points == 2
+        @test tp.counters.reached_points == 1
+        @test tp.counters.fluct_ns > 0
     end
 
     @testset "Inflow boundary conditions" begin

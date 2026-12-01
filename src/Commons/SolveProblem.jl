@@ -78,6 +78,46 @@ end
 
 
 """
+    velocity_space_at(U, t, simcase, parts)
+
+The velocity space `U(t)`. With synthetic eddies at the inlet, it convects
+the eddies to `t` before evaluating the Dirichlet values, and logs the time
+to convect them, the time spent computing their fluctuation, and the time of
+the whole evaluation of the Dirichlet values. These are the numbers of the
+slowest part (MPI rank), with its inlet points and those within reach of the
+eddies (see `SEMCounters`). Collective.
+"""
+function velocity_space_at(U, t, simcase::SimulationCase, parts)
+    tp = turbulence_params(simcase)
+    tp.TurbulenceInlet || return U(t)
+    (; u_in_mag) = physical_params(simcase)
+
+    tp.counters = SEMCounters()
+    start = time_ns()
+    n_reentered = @timeit TIMER "SEM convection" convect_inflow_eddies!(tp, t, u_in_mag)
+    convect_ns = time_ns() - start
+    start = time_ns()
+    Ut = @timeit TIMER "inflow velocity" U(t)
+    dirichlet_ns = time_ns() - start
+
+    (; inlet_points, reached_points, fluct_ns) = tp.counters
+    stats = Float64[convect_ns, fluct_ns, dirichlet_ns, inlet_points, reached_points]
+    map_main(gather(map(_ -> stats, parts))) do rank_stats
+        r = argmax(k -> rank_stats[k][3], eachindex(rank_stats))
+        convect, fluct, dirichlet, inlet, reached = rank_stats[r]
+        ms(ns) = round(ns / 1e6; sigdigits=3)
+        per_point = reached > 0 ? ", $(round(fluct / reached / 1e3; sigdigits=3)) µs each" : ""
+        on_rank = length(rank_stats) > 1 ? " (part $r of $(length(rank_stats)), the slowest)" : ""
+        @info "SEM inflow at t = $(round(t; sigdigits=10)): eddies convected in $(ms(convect)) ms " *
+              "($n_reentered of $(length(tp.Eddies)) re-entered the box); " *
+              "fluctuations in $(ms(fluct)) ms at $(Int(reached)) of $(Int(inlet)) inlet points$per_point; " *
+              "Dirichlet values in $(ms(dirichlet)) ms$on_rank"
+    end
+    return Ut
+end
+
+
+"""
 Number of time steps, from the first one, without the second VMS term: the
 term starts at step 5, as the Taylor extrapolation at the earliest
 (`Number_Skip_Expansion > 4`). Before, Rm is the residual of the initial
@@ -245,7 +285,7 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
 
                     Utn_prev = Utn
                     Utn = Utn1
-                    Utn1 = U(tn + dt)
+                    Utn1 = velocity_space_at(U, tn + dt, simcase, problem.parts)
                     Ptn = Ptn1
                     Ptn1 = P(tn + dt)
                     problem.Ptn1 = Ptn1
