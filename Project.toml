@@ -51,7 +51,6 @@ Random = "1.11.0"
 Serialization = "1.11.0"
 SparseArrays = "1.11.0"
 Statistics = "1.11.1"
-SyntheticEddyMethod = "0.4.4"
 TimerOutputs = "0.5.29"
 
 [extras]
