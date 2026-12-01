@@ -22,6 +22,7 @@ export compute_matrices
 export update_all_matrices_vectors!
 export SegregatedMatrices
 export SegregatedVectors
+export update_vms2_vector!
 
 
 """
@@ -75,9 +76,12 @@ multiply:
 - `Δa_star`, `Δpm1`, `Δa`: increments of the inner iteration;
 - `b1`, `b2`: right-hand sides of the velocity and pressure systems;
 - `ũ_vector`: the velocity at the last four time steps, newest first, for
-  the Taylor extrapolation of the advection velocity.
+  the Taylor extrapolation of the advection velocity;
+- `f_vms2`: the second VMS term on the right-hand side of the velocity
+  system (see `vms2_rhs`), with the layout of `b1`; `nothing` without
+  `VMS(reynolds_stress=true)`.
 """
-struct SegregatedVectors{Tp,Tu,Ta,Tsp,Tdas,Tdp,Tda,Tb1,Tb2,Th}
+struct SegregatedVectors{Tp,Tu,Ta,Tsp,Tdas,Tdp,Tda,Tb1,Tb2,Th,Tf}
     pm::Tp
     um::Tu
     am::Ta
@@ -88,10 +92,11 @@ struct SegregatedVectors{Tp,Tu,Ta,Tsp,Tdas,Tdp,Tda,Tb1,Tb2,Th}
     b1::Tb1
     b2::Tb2
     ũ_vector::Th
+    f_vms2::Tf
 end
 
-SegregatedVectors(; pm, um, am, sum_pm, Δa_star, Δpm1, Δa, b1, b2, ũ_vector) =
-    SegregatedVectors(pm, um, am, sum_pm, Δa_star, Δpm1, Δa, b1, b2, ũ_vector)
+SegregatedVectors(; pm, um, am, sum_pm, Δa_star, Δpm1, Δa, b1, b2, ũ_vector, f_vms2=nothing) =
+    SegregatedVectors(pm, um, am, sum_pm, Δa_star, Δpm1, Δa, b1, b2, ũ_vector, f_vms2)
 
 
 """
@@ -185,12 +190,13 @@ end
 
 
 """
-    initialize_vectors(matrices::SegregatedMatrices, uh0, ph0) -> SegregatedVectors
+    initialize_vectors(matrices::SegregatedMatrices, uh0, ph0; reynolds_stress=false) -> SegregatedVectors
 
 Allocate the persistent vectors used by the segregated solver: velocity,
 pressure, acceleration, their increments, and the RHS buffers `b1` and `b2`.
+With `reynolds_stress`, also `f_vms2`, zero until `update_vms2_vector!`.
 """
-function initialize_vectors(matrices::SegregatedMatrices, uh0, ph0)
+function initialize_vectors(matrices::SegregatedMatrices, uh0, ph0; reynolds_stress::Bool=false)
     (; Tpu, Auu, Aup, Apu, ML, S, Vec_Au, Vec_Ap) = matrices
 
     um = GridapDistributed.change_ghost(get_free_dof_values(uh0), Auu)
@@ -205,7 +211,23 @@ function initialize_vectors(matrices::SegregatedMatrices, uh0, ph0)
         Δa = pazeros(Tpu),
         b1 = pazeros(Vec_Au),
         b2 = pazeros(Vec_Ap),
-        ũ_vector = create_ũ_vector(um))
+        ũ_vector = create_ũ_vector(um),
+        f_vms2 = reynolds_stress ? pazeros(Vec_Au) : nothing)
+end
+
+
+"""
+    update_vms2_vector!(f_vms2, uh, uh_prev, ph, problem, simcase)
+
+Assemble the second VMS term, `vms2_rhs(uh, uh_prev, ph, problem, simcase)`,
+into `f_vms2` in place, as the Dirichlet vectors of the matrices are: the
+contributions of the ghost rows are sent to their owners.
+"""
+function update_vms2_vector!(f_vms2::PVector, uh, uh_prev, ph, problem, simcase)
+    (; Utn1, V) = problem
+    assembler = SparseMatrixAssembler(Utn1, V)
+    assemble_vector!(vms2_rhs(uh, uh_prev, ph, problem, simcase), f_vms2, assembler, V)
+    return f_vms2
 end
 
 

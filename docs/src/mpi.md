@@ -27,3 +27,5 @@ This is a command example to launch the simulation on a single node (`-N1`) a cl
 ```bash
 sbatch -t 400:0:0 -N 1 -n80 -p80CORE run_sim.sh
 ```
+
+If the simulation needs more time than the cluster allows for one job, write checkpoints and run it as a chain of jobs, each continuing from the latest checkpoint: see [Checkpoints on a cluster](@ref).

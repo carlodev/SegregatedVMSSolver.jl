@@ -50,7 +50,7 @@ Vboxinfo.N
 turbulencep= TurbulenceParameters(TI, Vboxinfo, physicalp)
 turbulencep.Eddies[1]
 
-solverp = SolverParameters(M=5,Number_Skip_Expansion=2)
+solverp = SolverParameters(M=5,Number_Skip_Expansion=5)
 # exportp = ExportParameters(printinitial=false,printmodel=false,name_tags=["airfoil"], fieldexport=[["uh","ph","friction"]])
 exportp = ExportParameters(printinitial=true,printmodel=true)
 

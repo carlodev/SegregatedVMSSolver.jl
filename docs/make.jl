@@ -33,6 +33,7 @@ makedocs(;plugins=[bib],
         "Tools"=>[       
         "Visualization" => "Tools/visualization.md",
         "Post Processing" => "Tools/post_proc.md",
+        "Checkpoint and Restart" => "Tools/checkpoint.md",
         "Boundary Layer Initialization" => "Tools/blinit.md"],
         "API information" => "api_info.md",
         "References" => "references.md",

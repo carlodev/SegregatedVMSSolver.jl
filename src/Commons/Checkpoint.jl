@@ -68,9 +68,11 @@ end
 
 Collective. Write the state at the end of time step `ntime` (time `tn`) to
 `dir`: one file per part, then the file `checkpoint.jls` with the step and
-the time, written once every part has written its own. The files are first
-written to a temporary name, so an interrupted write leaves the previous
-checkpoint usable.
+the time, written once every part has written its own. Each file is first
+written to a temporary name and then renamed, so no file is half written. The
+part files are replaced one by one: a run stopped during the write can leave
+part files of step `ntime` next to the `checkpoint.jls` of the previous
+checkpoint, which `read_checkpoint!` reports as an error.
 """
 function write_checkpoint(dir::AbstractString, problem::FEProblem, simcase::SimulationCase,
     V_::SegregatedVectors, (uh_avg, ph_avg), ntime::Int, tn::Float64)

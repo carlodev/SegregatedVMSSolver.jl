@@ -41,7 +41,7 @@ Vboxinfo = VirtualBox((-1,1), (0.0,0.2); σ=0.0125)
 turbulencep= TurbulenceParameters(TI, Vboxinfo, physicalp)
 
 
-solverp = SolverParameters(M=2,Number_Skip_Expansion=2)
+solverp = SolverParameters(M=2,Number_Skip_Expansion=5)
 # exportp = ExportParameters(printinitial=true,printmodel=true)
 exportp = ExportParameters(printinitial=false,printmodel=false)
 

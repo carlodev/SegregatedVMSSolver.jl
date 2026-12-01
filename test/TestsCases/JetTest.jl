@@ -52,7 +52,7 @@ Vboxinfo = VirtualBox((-0.5, 0.5), (-0.5,0.5); σ=0.05)
 turbulencep= TurbulenceParameters(TI, Vboxinfo, physicalp)
 
 
-solverp = SolverParameters(M=5,Number_Skip_Expansion=2)
+solverp = SolverParameters(M=5,Number_Skip_Expansion=5)
 # exportp = ExportParameters(printinitial=false,printmodel=false,name_tags=["airfoil"], fieldexport=[["uh","ph","friction"]])
 exportp = ExportParameters(printinitial=true,printmodel=true)
 

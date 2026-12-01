@@ -14,6 +14,8 @@ using GridapDistributed: Algebra
 using SegregatedVMSSolver.ParametersDef
 
 export segregated_equations
+export vms2_rhs
+export has_reynolds_stress
 
 
 include("StabilizationParameters.jl")

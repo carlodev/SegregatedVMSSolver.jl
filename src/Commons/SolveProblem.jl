@@ -9,6 +9,7 @@ using LinearAlgebra
 using Gridap.FESpaces
 
 using SegregatedVMSSolver.ParametersDef
+using SegregatedVMSSolver.Equations: has_reynolds_stress
 using SegregatedVMSSolver.SolverOptions
 using SegregatedVMSSolver.CreateProblem
 using SegregatedVMSSolver.MatrixCreation
@@ -58,7 +59,7 @@ function initialize_solve(simcase::SimulationCase, problem::FEProblem)
     record_memory!("initial conditions")
 
     matrices = initialize_matrices(uh0, problem, simcase)
-    vectors = initialize_vectors(matrices, uh0, ph0)
+    vectors = initialize_vectors(matrices, uh0, ph0; reynolds_stress=has_reynolds_stress(simcase))
     record_memory!("vectors")
 
     initialize_export_nodes(problem, simcase; restart_time=restart ? t_start : nothing)
@@ -75,6 +76,14 @@ function initialize_solve(simcase::SimulationCase, problem::FEProblem)
     return matrices, vectors, (uh_avg, ph_avg), n_start, t_start
 end
 
+
+"""
+Number of time steps, from the first one, without the second VMS term: the
+term starts at step 5, as the Taylor extrapolation at the earliest
+(`Number_Skip_Expansion > 4`). Before, Rm is the residual of the initial
+condition, or of the first steps of the transient from it.
+"""
+const VMS2_SKIP_STEPS = 4
 
 """
     solve_case(problem::FEProblem, simcase::SimulationCase)
@@ -99,6 +108,9 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
         matrices, vectors, (uh_avg, ph_avg), n_start, t_start = initialize_solve(simcase, problem)
     end
     (; Utn, Utn1, Ptn, Ptn1) = problem
+    # The velocity space one step before Utn, for the time derivative in the
+    # second VMS term.
+    Utn_prev = n_start > 0 ? U(t_start - dt) : Utn
     if n_start > 0
         n_start <= length(time_step) && abs(time_step[n_start] - t_start) <= 1e-9 * dt ||
             error("the checkpoint is at step $n_start, t = $t_start, which is not a step of this run: use the same t0 and dt, and tF > $t_start")
@@ -147,6 +159,14 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
                         @timeit TIMER "pressure" numerical_setup!(ns2, M_.S)
                     end
                     n_updates <= 2 && record_memory!("update $n_updates: PETSc setup")
+                end
+
+                # Second VMS term, explicit: from the state at the end of the
+                # previous step, uⁿ = um and pⁿ = pm, and uⁿ⁻¹ = ũ_vector[2].
+                if V_.f_vms2 !== nothing && ntime > VMS2_SKIP_STEPS
+                    @timeit TIMER "VMS2 vector" update_vms2_vector!(V_.f_vms2,
+                        FEFunction(Utn, V_.um), FEFunction(Utn_prev, V_.ũ_vector[2]), FEFunction(Ptn, V_.pm),
+                        problem, simcase)
                 end
 
                 time_solve = @elapsed @timeit TIMER "inner iterations" begin
@@ -223,6 +243,7 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
                 @timeit TIMER "FE functions update" begin
                     update_ũ_vector!(V_.ũ_vector, V_.um)
 
+                    Utn_prev = Utn
                     Utn = Utn1
                     Utn1 = U(tn + dt)
                     Ptn = Ptn1
@@ -267,9 +288,12 @@ end
 #
 #   (Tvu + θ Δt Avu) Δa* =  −Auu·uᵐ − Aup·pᵐ − ML·aᵐ
 #                          + Δt·Auu·aᵐ + (1−θ)·Aup·Σ Δp_i   + Vec_Au
+#                          + f_vms2
 #
 # where ML = Tvu + θ Δt Avu. Vec_Au carries the Dirichlet contribution that
-# Gridap returns as the RHS of the corresponding AffineFEOperator.
+# Gridap returns as the RHS of the corresponding AffineFEOperator. f_vms2 is
+# the second VMS term, explicit (see vms2_rhs), when it is enabled: it has
+# test functions v only, so it enters the pressure system through Δa* alone.
 #
 # The previous implementation built this expression with five matrix-vector
 # products composed via `*`, each of which allocates a fresh PVector and
@@ -281,7 +305,7 @@ end
 # `change_ghost` per operand suffices.
 # ---------------------------------------------------------------------------
 
-function _assemble_velocity_rhs!(b1, M_, um, pm, am, sum_pm, dt::Float64, θ::Float64)
+function _assemble_velocity_rhs!(b1, M_, um, pm, am, sum_pm, dt::Float64, θ::Float64, f_vms2=nothing)
     um = GridapDistributed.change_ghost(um, M_.Auu)   # cols: Utn1
     pm = GridapDistributed.change_ghost(pm, M_.Aup)   # cols: Ptn1
     am = GridapDistributed.change_ghost(am, M_.ML)    # cols: Utn1
@@ -293,11 +317,21 @@ function _assemble_velocity_rhs!(b1, M_, um, pm, am, sum_pm, dt::Float64, θ::Fl
     mul!(b1, M_.ML, am, -1.0, 1.0)            # b1 += -ML·am
     mul!(b1, M_.Auu, am, dt, 1.0)            # b1 +=  dt·Auu·am
     mul!(b1, M_.Aup, sum_pm, 1 - θ, 1.0)            # b1 += (1-θ)·Aup·Σ Δp
+    add_own_values!(b1, f_vms2)                       # b1 +=  f_vms2
+    return b1
+end
+
+# f_vms2 has the layout of b1 (both are allocated from Vec_Au).
+add_own_values!(b1, ::Nothing) = b1
+function add_own_values!(b1::PVector, f::PVector)
+    map(own_values(b1), own_values(f)) do b, f
+        b .+= f
+    end
     return b1
 end
 
 function solve_velocity!(ns1, M_::SegregatedMatrices, V_::SegregatedVectors, dt::Float64, θ::Float64)
-    @timeit TIMER "velocity RHS" _assemble_velocity_rhs!(V_.b1, M_, V_.um, V_.pm, V_.am, V_.sum_pm, dt, θ)
+    @timeit TIMER "velocity RHS" _assemble_velocity_rhs!(V_.b1, M_, V_.um, V_.pm, V_.am, V_.sum_pm, dt, θ, V_.f_vms2)
     @info "solving velocity"
     x = @timeit TIMER "velocity solve" @time solve!(V_.Δa_star, ns1, V_.b1)
     profiling_enabled() && record_krylov_iterations!(:velocity, krylov_iterations(ns1))

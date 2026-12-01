@@ -66,5 +66,53 @@ function is_VMS(method::SUPG)
   return 0
 end
 
+"""
+    has_reynolds_stress(simcase) -> Bool
+
+Whether the second VMS term (Reynolds stress of the fine scales) is on the
+right-hand side: `VMS(order; reynolds_stress=true)`. Never with SUPG.
+"""
+has_reynolds_stress(simcase::SimulationCase) = has_reynolds_stress(simcase.sprob.method)
+has_reynolds_stress(method::VMS) = method.reynolds_stress
+has_reynolds_stress(::SUPG) = false
+
+"""
+    vms2_rhs(uh, uh_prev, ph, problem, simcase) -> Function
+
+The linear form `v -> ∫ ∇v ⊙ (u′ ⊗ u′) dΩ`, with the fine-scale velocity
+`u′ = τm Rm`, of the state `uh`, `ph` and the velocity `uh_prev` one time
+step before:
+
+  Rm = (uh - uh_prev)/dt + (uh⋅∇)uh + ∇ph,
+
+with τm of `uh`. It is the second VMS term of Bazilevs et al. (2007), eq. (71),
+B^VMS2 = -∫ ∇v ⊙ (τm Rm ⊗ τm Rm) dΩ, moved to the right-hand side of the
+momentum equation. Its sign does not depend on the sign of u′.
+
+As in the matrices, Rm has no viscous term -νΔu, and no body force.
+
+Rm and u′ ⊗ u′ are each one pointwise function: written as CellField
+operations, u′ would be evaluated twice, and every operation is a pass over
+the quadrature points.
+"""
+function vms2_rhs(uh, uh_prev, ph, problem::FEProblem, simcase::SimulationCase)
+  (; dt) = time_params(simcase)
+  (; dΩ) = problem
+  Tm = momentum_stabilization(uh, compute_stab_coeff(simcase, problem), simcase)
+  residual(u, u_prev, ∇u, ∇p) = momentum_residual(u, u_prev, ∇u, ∇p, dt)
+  Rm = residual ∘ (uh, uh_prev, ∇(uh), ∇(ph))
+  σ = fine_scale_stress ∘ (Tm, Rm)
+  return v -> ∫(∇(v) ⊙ σ)dΩ
+end
+
+# Rm = (u - u_prev)/dt + (u⋅∇)u + ∇p at a point.
+momentum_residual(u, u_prev, ∇u, ∇p, dt) = (u - u_prev) / dt + cconv(u, ∇u) + ∇p
+
+# u′ ⊗ u′, with u′ = τm Rm, at a point.
+function fine_scale_stress(τm, Rm)
+  u′ = τm * Rm
+  return u′ ⊗ u′
+end
+
     
 

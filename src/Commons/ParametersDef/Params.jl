@@ -101,7 +101,8 @@ end
     matrix_freq_update::Int64=20 #update matrices and stabilization parameters every fixed number of time steps
     a_err_threshold::Int64=200 ### threshold to be satisfied:: norm(accelation_initial)/norm(acceleration_final) > a_err_threshold
     M::Int64=20 ## maximum number of internal iterations
-    Number_Skip_Expansion::Int64=100 #number of initial time steps where is not used the Taylor-Expansion to compute the velocity field at the next time step, but simply the velcity field at the previous one.
+    Number_Skip_Expansion::Int64=100 #number of initial time steps where is not used the Taylor-Expansion to compute the velocity field at the next time step, but simply the velcity field at the previous one. At least 5: the expansion combines the last four velocities, and none of them must be the initial condition
+    @assert Number_Skip_Expansion > 4 "Number_Skip_Expansion must be > 4, got $Number_Skip_Expansion: the Taylor expansion combines the last four velocities, and none of them must be the initial condition"
     petsc_gc_interval::Int64=100 #full garbage collection (GridapPETSc.gridap_petsc_gc) every petsc_gc_interval time steps, 0: never. The solver also destroys its own PETSc objects at every solve.
     @assert petsc_gc_interval >= 0 "petsc_gc_interval must be >= 0"
     lumping::Symbol=:hrz #diagonal approximation of ML⁻¹ in the velocity correction: :hrz (HRZ-lumped mass, valid for every element) or :rowsum (legacy, before 2026-11: row sums of ML, recomputed at every matrix update; some are not positive, e.g. on P2 triangles and tetrahedra)

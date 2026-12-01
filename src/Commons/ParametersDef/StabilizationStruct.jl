@@ -113,9 +113,22 @@ end
     @assert (Ci[1] >= 0 && Ci[2] >= 0) "Ci values must be non-negative"
 end
 
+"""
+    VMS(order=1; reynolds_stress=false)
+
+The variational multiscale method with elements of order `order`. With
+`reynolds_stress = true`, the second VMS term, B^VMS2 = -∫ ∇v ⊙ (τm Rm ⊗ τm Rm),
+the Reynolds stress of the fine scales, is added to the right-hand side of
+the momentum equation, computed explicitly from the solution of the previous
+time step (see `vms2_rhs`). By default it is neglected, as in the LS-VMS
+formulation.
+"""
 @with_kw struct VMS <: StabilizationMethod
     order::Int64 = 1
+    reynolds_stress::Bool = false
 end
+
+VMS(order::Integer; reynolds_stress::Bool=false) = VMS(Int64(order), reynolds_stress)
 
 @with_kw struct SUPG <: StabilizationMethod
     order::Int64 = 1
