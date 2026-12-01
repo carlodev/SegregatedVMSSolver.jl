@@ -207,9 +207,10 @@ function compute_fluctuation(x::VectorValue{D}, t, turbulencep::TurbulenceParame
     # Exact shortcut: an eddy acts within σ of its centre only.
     reached_by_eddies(xplane, Vboxinfo) || return zero(x)
 
+    # compute_fluct adds the convective velocity to the x component; its result
+    # is immutable (an SVector) from SyntheticEddyMethod 0.5.
     u = compute_fluct(xplane, t, Eddies, u_in_mag, Vboxinfo, Re_stress)
-    u[1] -= u_in_mag # compute_fluct adds the convective velocity to the x component
-    return VectorValue(ntuple(i -> u[i], Val(D)))
+    return VectorValue(ntuple(i -> i == 1 ? u[1] - u_in_mag : u[i], Val(D)))
 end
 
 # The eddy centres stay in the virtual box, from Y_start to Y_end and from
