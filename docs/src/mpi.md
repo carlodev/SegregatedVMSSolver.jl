@@ -29,3 +29,7 @@ sbatch -t 400:0:0 -N 1 -n80 -p80CORE run_sim.sh
 ```
 
 If the simulation needs more time than the cluster allows for one job, write checkpoints and run it as a chain of jobs, each continuing from the latest checkpoint: see [Checkpoints on a cluster](@ref).
+
+To see where the time and the memory of a run go, enable profiling with live logs, `enable_profiling!(live_dir="Profile")`. Every process writes its records to a file as they are made, so they can be read from the login node while the job runs, and they are kept if the job is killed: see [Profiling](Tools/profiling.md).
+
+Only process 0 prints: the solver sends the output of the other processes to `devnull`. An error on another process shows only as the job being aborted. To see it, run a script that calls the steps of `solve` without that redirection, with `srun -l` to label each line with its process.

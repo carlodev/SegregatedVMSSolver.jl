@@ -95,6 +95,15 @@ CurrentModule = SegregatedVMSSolver.Interfaces
 Modules = [ Interfaces,]
 ```
 
+```@meta
+CurrentModule = SegregatedVMSSolver.Profiling
+```
+# Profiling
+
+```@autodocs
+Modules = [ Profiling,]
+```
+
 
 
 # Utils

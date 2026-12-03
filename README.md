@@ -78,6 +78,7 @@ Pkg.add(url="https://github.com/carlodev/SegregatedVMSSolver.jl")
 - Surface export to HDF5, one file per boundary tag: pressure, wall friction, and the force on the wall.
 - Airfoil post-processing (`ReadAirfoilResults`): pressure and friction coefficients, lift and drag (split into pressure and viscous parts), separation point, velocity probes, turbulent kinetic energy and power spectral density (with `using FFTW`).
 - Optional diagnostics: kinetic energy, enstrophy and, for the Taylor–Green vortex, the velocity and pressure errors.
+- Profiling: time per section of the solver, iterations and memory per time step and per phase. On a cluster, each process can write its records to a file as it goes, readable while the job runs and kept if it is killed ([guide](https://carlodev.github.io/SegregatedVMSSolver.jl/dev/Tools/profiling/)).
 
 ## Examples
 
