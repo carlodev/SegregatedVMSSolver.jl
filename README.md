@@ -68,7 +68,7 @@ Pkg.add(url="https://github.com/carlodev/SegregatedVMSSolver.jl")
 
 ### Parallel runs
 - MPI parallelization through `PartitionedArrays.jl` and `GridapDistributed.jl`. The same script also runs serially in the REPL for debugging.
-- PETSc linear solvers through `GridapPETSc.jl`: by default GMRES with GAMG for the velocity and CG with GAMG for the pressure. Any PETSc option can be passed.
+- PETSc linear solvers through `GridapPETSc.jl`: by default GMRES with GAMG for the velocity and CG with GAMG for the pressure. Any PETSc option can be passed. When the pressure has no Dirichlet condition, as in a fully periodic domain, the solver gives PETSc its constant null space.
 - Tested on up to 80 cores.
 - Exact checkpoints: a simulation split across several jobs, for example to fit a cluster's wall-time limit, gives the same result, bit for bit, as an uninterrupted run.
 

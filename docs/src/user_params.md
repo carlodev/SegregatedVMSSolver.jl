@@ -41,6 +41,42 @@ In case of 3D simulation, the initial velocity should be a 3-elements vector.
 u_in = [1.0,0.0,0.0]
 ```
 
+### TurbulenceParameters
+A turbulent inflow made of synthetic eddies ([SyntheticEddyMethod.jl](https://github.com/carlodev/SyntheticEddyMethod.jl)) on the inlet of the `Airfoil`, `WindTunnel` and `Cylinder` cases:
+
+```julia
+using SyntheticEddyMethod
+
+TI = 0.01   # turbulence intensity
+σ = 0.05    # size of the eddies
+Vboxinfo = VirtualBox((-1.0, 1.0), (0.0, 0.2); σ=σ)
+turbulencep = TurbulenceParameters(TI, Vboxinfo, physicalp, PlaneInlet(x_inlet=-6.0))
+simparams = SimulationParameters(timep, physicalp, turbulencep, solverp, exportp)
+```
+
+- `TI` is the turbulence intensity of an isotropic inflow: the fluctuations have an rms of `TI |u_in|` in each direction.
+- `VirtualBox(ylims, zlims; σ)` is the box of the eddies: they enter where y is in `ylims` and z in `zlims`. Outside this band the inflow is the uniform free stream. Keep the band away from the boundaries where the free stream is imposed.
+- The last argument is the shape of the inlet:
+    - `ArcInlet(R=6.0)`, the default: the upstream half (x < 0) of the arc of radius `R` centred at the origin, as in the C-meshes around an airfoil;
+    - `PlaneInlet(x_inlet=..., tol=1e-6)`: the plane x = `x_inlet`, as in a box domain. The eddies enter at the nodes closer than `tol` to it.
+- The eddies are convected along x at `|u_in|`. Keep the free stream along x, normal to a plane inlet: for an angle of attack, rotate the body in the mesh.
+- `TurbulenceParameters(...; seed=1234)` sets the random eddies: the same seed gives the same inflow.
+- The eddies grow with the inflow ramp, from 0 at `t0` to their full intensity at `t_endramp` (see [TimeParameters](@ref)).
+- The inflow reaches the solution at the matrix updates: the eddies change the solution every `matrix_freq_update` steps. `matrix_freq_update=1` brings them in at every step, at the cost of an assembly per step.
+- The mesh must resolve eddies of size `σ` from the inlet to the region of interest, or they are damped on the way.
+
+At every time step the log shows the cost of the inflow on the slowest process:
+
+```
+[ Info: SEM inflow at t = <t>: eddies convected in <ms> ms (<n> of <N> re-entered the box); fluctuations in <ms> ms at <reached> of <inlet> inlet points, <µs> µs each; Dirichlet values in <ms> ms (part <r> of <P>, the slowest)
+```
+
+The inlet points are evaluations: Gridap computes the Dirichlet values at every node of every cell on the boundary, so a node shared by k cells counts k times. The fluctuation is computed only at the points that eddies can reach.
+
+In 2D the eddies are sampled in the plane z = 0. Use a thin band in z, `VirtualBox(ylims, (0.0, σ/2); σ=σ)`, so that every eddy reaches z = 0: the rms of the fluctuations is then `TI |u_in|`, as in 3D.
+
+A checkpoint saves the eddies, so a restarted run continues with the same inflow (see [Checkpoint and Restart](@ref)).
+
 
 
 ### SolverParameters
@@ -78,6 +114,25 @@ The matrices are assembled with an advection velocity extrapolated from the velo
 ```julia
 solverp = SolverParameters(Number_Skip_Expansion=5)
 ```
+
+#### Pressure solver
+
+The pressure system is solved with the conjugate gradient method (`pres_ksp="cg"`), which needs a symmetric preconditioner.
+
+**Pressure defined up to a constant.** When no boundary has a pressure Dirichlet condition, for example in the 3D Taylor–Green vortex, periodic in every direction, the pressure is defined up to a constant: adding the same value to every pressure DOF gives another solution. The solver then tells PETSc that the constants are the null space of the pressure matrix, and CG removes them from the right-hand side and from every preconditioned residual. There is nothing to set: this is done exactly when the pressure space has no Dirichlet DOF on any process, in the built-in cases and in custom ones. The cases with a pressure Dirichlet condition (an outlet, or a pinned point as in the 2D Taylor–Green vortex) are unchanged.
+
+- The nodal values of each pressure increment sum to zero, so the mean of the nodal pressure values stays that of the initial condition. The velocity depends on the pressure only through its gradient, so the constant does not change it.
+- Without it, CG could stop on runs with several processes, with `Linear pres_ solve did not converge due to DIVERGED_INDEFINITE_PC` (GAMG) or `DIVERGED_INDEFINITE_MAT` (LU): these preconditioners amplify the constant component, along which the matrix is zero.
+
+**ASM on several processes.** `pres_pc="asm"` uses PETSc's default restricted additive Schwarz, which is not symmetric when the blocks of the processes overlap. CG can then stall or stop. Use GAMG, or the symmetric variant of ASM. `petsc_options` returns a string, so options can be appended to it:
+
+```julia
+options = petsc_options(pres_ksp="cg", pres_pc="asm") * " -pres_pc_asm_type basic"
+```
+
+On the 3D Taylor–Green vortex, Q1, N = 64, on 8 processes, the first pressure solve took 6 iterations with GAMG and 69 with the symmetric ASM, while the restricted ASM had not converged after 10000. On one process both variants of ASM are the same.
+
+**Failed solves.** The solver does not stop when a linear solve does not converge: it prints PETSc's reason (`-vel_ksp_converged_reason`, `-pres_ksp_converged_reason` in `petsc_options`) and goes on with the increment it has. To stop the run with an error instead, append `-vel_ksp_error_if_not_converged true -pres_ksp_error_if_not_converged true`.
 
 
 !!! info "Using HYPRE" 

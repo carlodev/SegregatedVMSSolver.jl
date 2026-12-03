@@ -9,11 +9,11 @@ The initial velocity components of the TGV in 3D are given by:
 
 ``w(x, y, z, 0) = 0``
 
-where ``U_0`` is the velocity amplitude, ``k`` is the wave number, and ``(x, y, z)`` are the spatial coordinates. In this case ``U_0=0.0`` and ``k=1``.
+where ``U_0`` is the velocity amplitude, ``k`` is the wave number, and ``(x, y, z)`` are the spatial coordinates. In this case ``U_0=1`` and ``k=1``.
 
 The corresponding initial pressure field is:
 
-``p(x, y, z, 0) = \frac{U_0^2}{16} \left[ \cos(2kx) + \cos(2ky) \right] \cos(2kz+2)``
+``p(x, y, z, 0) = \frac{U_0^2}{16} \left[ \cos(2kx) + \cos(2ky) \right] \left[ \cos(2kz) + 2 \right]``
 
 
 ``E(t) = \frac{1}{2 \Omega} \int_\Omega |\boldsymbol{u}|^2 \, d\Omega``
@@ -73,6 +73,15 @@ mcase = TaylorGreen(bc_tgv, meshp,simparams,sprob)
 SegregatedVMSSolver.solve(mcase,backend)
 ```
 at each time-step, a new line on a `.csv` file will be written with: timestep-KineticEnergy-Enstrophy. You can use this file to compare with available DNS results.
+
+### Pressure in the periodic domain
+The domain is periodic in every direction, so no boundary has a pressure Dirichlet condition and the pressure is defined up to a constant. The solver gives PETSc the constants as the null space of the pressure matrix: there is nothing to set (see [Pressure solver](@ref)). The mean of the nodal pressure values stays that of the initial condition.
+
+On several processes, the default restricted ASM is not symmetric, and CG can stall with it. Use GAMG for the pressure, or append `-pres_pc_asm_type basic`:
+
+```julia
+solver_options = petsc_options(; vel_ksp="gmres", vel_pc="gamg", pres_ksp="cg", pres_pc="gamg")
+```
 
 ### Results
 
