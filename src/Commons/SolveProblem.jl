@@ -165,6 +165,7 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
         @timeit TIMER "PETSc initial setup" begin
             ns1 = create_PETSc_setup(M_.ML, vel_kspsetup)
             ns2 = create_PETSc_setup(M_.S, pres_kspsetup)
+            pressure_up_to_a_constant(problem.Q) && set_constant_null_space!(ns2)
         end
         record_memory!("PETSc initial setup")
 

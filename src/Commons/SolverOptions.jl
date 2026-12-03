@@ -20,6 +20,7 @@ export create_PETSc_setup
 export petsc_options_airfoil
 export krylov_iterations
 export destroy_petsc_objects
+export set_constant_null_space!
 
 
 function vel_kspsetup(ksp)
@@ -89,6 +90,41 @@ function Algebra.numerical_setup!(vmsns::VMSPETScNS,A::AbstractMatrix)
   # so that its cost is not hidden inside the next KSPSolve.
   @timeit TIMER "KSPSetUp" @check_error_code PETSC.KSPSetUp(ns.ksp[])
   return ns
+end
+
+"""
+    set_constant_null_space!(vmsns::VMSPETScNS)
+
+Tell PETSc that the constants are the null space of the matrix of `vmsns`.
+This is the pressure matrix S when the pressure space has no Dirichlet DOF
+(the periodic TaylorGreen3D): then S·1 = 0. KSP removes the constants from
+the right-hand side and from every preconditioned residual, so CG stays in
+the range of S.
+
+Without it, the preconditioner can amplify the constant component: an LU of
+S, the coarse LU of GAMG, or an ASM. pᵀSp of a search direction is then
+round-off, and CG stops with DIVERGED_INDEFINITE_MAT or
+DIVERGED_INDEFINITE_PC whatever the preconditioner.
+
+The null space stays on the PETSc matrix: `numerical_setup!` overwrites its
+values in place.
+"""
+function set_constant_null_space!(vmsns::VMSPETScNS)
+  B = vmsns.ns.B
+  nsp = Ref{PETSC.MatNullSpace}()
+  @check_error_code PETSC.MatNullSpaceCreate(B.comm, PETSC.PETSC_TRUE, PetscInt(0), C_NULL, nsp)
+  @check_error_code PETSC.MatSetNullSpace(B.mat[], nsp[])
+  @check_error_code mat_set_transpose_null_space(B.mat[], nsp[])
+  # The matrix keeps its own reference.
+  @check_error_code PETSC.MatNullSpaceDestroy(nsp)
+  return vmsns
+end
+
+# MatSetTransposeNullSpace, which GridapPETSc 0.5.3 does not wrap. KSPSolve
+# removes the transpose null space from the right-hand side.
+function mat_set_transpose_null_space(mat::PETSC.Mat, nsp::PETSC.MatNullSpace)
+  f = Base.Libc.Libdl.dlsym(GridapPETSc.libpetsc_handle[], :MatSetTransposeNullSpace)
+  return ccall(f, PETSC.PetscErrorCode, (PETSC.Mat, PETSC.MatNullSpace), mat, nsp)
 end
 
 """

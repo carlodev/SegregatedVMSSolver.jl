@@ -2,9 +2,12 @@ module Interfaces
 
 using SyntheticEddyMethod
 using PartitionedArrays
-    
+using Gridap.FESpaces: num_dirichlet_dofs
+using GridapDistributed: local_views
+
 export evaluate_convergence
 export pvnorm
+export pressure_up_to_a_constant
 
 
 
@@ -40,6 +43,17 @@ end
 function pvnorm(v)
     sqrt(sum(map(vi -> sum(abs2, vi), own_values(v))))
 end
+
+
+"""
+    pressure_up_to_a_constant(Q) -> Bool
+
+Whether the pressure space `Q` has no Dirichlet DOF on any part, as in the
+periodic TaylorGreen3D: the pressure is then defined up to a constant, and the
+constants are the null space of the pressure matrix S (see
+`set_constant_null_space!`). Collective.
+"""
+pressure_up_to_a_constant(Q) = sum(map(num_dirichlet_dofs, local_views(Q))) == 0
 
 
 end
