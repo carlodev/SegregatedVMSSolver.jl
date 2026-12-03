@@ -18,6 +18,7 @@ include("ExportUtilityTests.jl")
 include("SurfaceExportTests.jl")
 include("CheckpointTests.jl")
 include("Vms2Tests.jl")
+include("GroupedFormsTests.jl")
 
 
 
@@ -50,6 +51,7 @@ function tests_common(backend)
   SurfaceExportTests.main(distribute)
   CheckpointTests.main(distribute)
   Vms2Tests.main(distribute)
+  GroupedFormsTests.main(distribute)
 end #end do distribute
 
 end
