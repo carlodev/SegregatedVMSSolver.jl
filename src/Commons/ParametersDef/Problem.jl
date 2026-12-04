@@ -16,7 +16,8 @@ During the time loop it also holds:
   the mesh only and are computed at the first matrix assembly;
 - `surface_export`: the surface exporters (or, for the legacy CSV format, its
   data), built by
-  `initialize_export_nodes`.
+  `initialize_export_nodes`;
+- `profile_export`: the profile-line exporters, built by `initialize_profiles`.
 
 Unpack fields with property destructuring, e.g. `(; Ω, dΩ) = problem`.
 """
@@ -36,10 +37,11 @@ mutable struct FEProblem{Tparts,Tmodel,TU,TV,TP,TQ,TΩ,TdΩ}
     Ptn1::Any
     stab_coeff::Any
     surface_export::Any
+    profile_export::Any
 end
 
 FEProblem(parts, model, U, V, P, Q, Ω, dΩ, degree::Int) =
-    FEProblem(parts, model, U, V, P, Q, Ω, dΩ, degree, nothing, nothing, nothing, nothing, nothing, nothing)
+    FEProblem(parts, model, U, V, P, Q, Ω, dΩ, degree, nothing, nothing, nothing, nothing, nothing, nothing, nothing)
 
 Base.show(io::IO, p::FEProblem) =
     print(io, "FEProblem($(num_cells(p.model)) cells, degree $(p.degree))")

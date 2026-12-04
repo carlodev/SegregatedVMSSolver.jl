@@ -200,6 +200,30 @@ The attributes `tag`, `dimension`, `order` and `fields` describe the file; `span
 
 `surface_format=:csv` writes the former format instead: in `surface_dir`, the files `<tag>_nodes_0.0.csv`, `<tag>_n_Γ_0.0.csv`, `<tag>_t_Γ_0.0.csv`, and one file `<tag>_<field>_<t>.csv` per field and time step, with the vertices of the faces only. It has no force: `"force"` needs `surface_format=:hdf5`.
 
+#### Profile lines
+
+`profiles` samples the velocity (and the pressure) during the run on lines normal to the chord of an airfoil, for boundary-layer and wake profiles. Each [`ProfileLines`](@ref SegregatedVMSSolver.ExportUtility.ProfileLines) is written to `<surface_dir>/<name>.h5`:
+
+```julia
+α = 4.0 # angle of attack of the airfoil in the mesh, degrees
+profiles = [ProfileLines(name="suction", xc=0.5:0.05:0.8, α=α, y_top=0.1, y_bottom=nothing, npoints=80, stretching=1.06, every=5),
+            ProfileLines(name="wake", xc=[1.05, 1.25, 1.5, 2.0], α=α, y_top=0.2, npoints=61, stretching=1.0, every=5)]
+exportp = ExportParameters(name_tags=["airfoil"], fieldexport=[["ph", "friction", "force"]], profiles=profiles)
+```
+
+Positions are in the chord frame: `x/c` along the chord from `leading_edge`, `y/c` normal to it, positive on the upper side. At each station `xc` (and, in 3D, at each `z`, by default the spanwise planes of the wall nodes), a top line goes from the upper wall up to `y_top` and a bottom line from the lower wall down to `y_bottom` (`nothing` leaves a side out). The walls are where the line crosses the faces of the tag `tag` (`"airfoil"`) of the mesh. In the wake and upstream, where a line crosses no wall, both lines start on the chord line, `y/c = 0`. The points cluster at the start of each line: the spacing grows by `stretching` from one point to the next. The values are those of the FE fields at the points, sampled every `every` time steps. The run stops if `y_top` or `y_bottom` is inside the airfoil at a station.
+
+Read the files with [`ProfileData`](@ref SegregatedVMSSolver.ExportUtility.ProfileData); [`profile_statistics`](@ref SegregatedVMSSolver.ExportUtility.profile_statistics) gives the mean velocity and the Reynolds stresses in the chord frame, and [`line_profile`](@ref SegregatedVMSSolver.ExportUtility.line_profile) one line, or its average over z:
+
+```julia
+d = ProfileData("Results/suction.h5")
+st = profile_statistics(d; from=5.0)            # samples with t ≥ 5
+p = line_profile(d, st.mean, 0.6; side=:top)   # x/c = 0.6, averaged over z
+# p.distance: distance from the wall (chords), p.values[1, :]: velocity along the chord
+```
+
+`examples/2D/Airfoil2D.jl` and `examples/3D/Airfoil3D.jl` write profile lines, and `examples/PostProcessing/AirfoilProfiles.jl` reads them: boundary-layer thicknesses and reverse flow, the wake deficit, and the time series of a point for its spectrum.
+
 The fields listed in `vtu_export` are written to `save_sim_dir` (`Results_vtu` by default) every `vtu_interval` time steps: every 100 steps by default, `0` writes them only on request.
 
 ```julia

@@ -183,7 +183,8 @@ const ALLOWED_VTU_EXPORTS = ["uh", "ph", "uh_analytic", "ph_analytic","uh_avg", 
     surface_format::Symbol = :hdf5 # surface export: :hdf5 (one file per tag) or :csv (legacy, one file per field and time step)
     @assert surface_format in (:hdf5, :csv) "surface_format must be :hdf5 or :csv, got $surface_format"
     @assert surface_format == :hdf5 || !any(f -> "force" in f, fieldexport) "the field \"force\" is exported in the HDF5 format only (surface_format=:hdf5)"
-    surface_dir::String = "Results" # folder of the surface export
+    surface_dir::String = "Results" # folder of the surface export and of the profile lines
+    profiles::Vector{Any} = Any[] # profile lines sampled during the run: ProfileLines, one file <surface_dir>/<name>.h5 each
     checkpoint_interval::Int64 = 0 # write a checkpoint every checkpoint_interval steps (a multiple of matrix_freq_update), 0: never
     @assert checkpoint_interval >= 0 "checkpoint_interval must be >= 0"
     checkpoint_dir::String = "Checkpoint" # folder of the checkpoint

@@ -106,6 +106,7 @@ The steps between the checkpoint and the end of the interrupted run are computed
 |---|---|
 | `.vtu` fields (`save_sim_dir`) | Each file is named after the time of its step. The same steps are written, because `vtu_interval` counts steps from `t0`, and the steps computed again replace the old files. |
 | HDF5 surface export (`<surface_dir>/<tag>.h5`) | Continued: the steps after the checkpoint are removed, then the run appends its own. The run stops if the file does not hold the same nodes and fields; move the file away to start a new one. |
+| profile lines (`<surface_dir>/<name>.h5`) | Continued, as the HDF5 surface export: the samples after the checkpoint are removed. The run stops if the file does not hold the same points and fields. |
 | CSV surface export (`surface_format=:csv`) | One file per field and time step: the steps computed again replace the old files. |
 | diagnostic CSV files (`TGV_*_ERRRORS.csv`, `Enstrophy_EK.csv`) | Appended: the steps between the checkpoint and the end of the interrupted run appear twice. Keep the last row of each time when you read them. |
 

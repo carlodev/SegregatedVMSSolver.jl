@@ -32,5 +32,10 @@ end
 @publish ParametersDef CartesianMeshParams
 @publish ParametersDef GmshMeshParams
 @publish ParametersDef ExportParameters
+@publish ExportUtility ProfileLines
+@publish ExportUtility ProfileData
+@publish ExportUtility profile_statistics
+@publish ExportUtility line_profile
+@publish ExportUtility read_profile_field
 @publish ParametersDef InitialParameters
 

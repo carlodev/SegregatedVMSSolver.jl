@@ -63,6 +63,7 @@ function initialize_solve(simcase::SimulationCase, problem::FEProblem)
     record_memory!("vectors")
 
     initialize_export_nodes(problem, simcase; restart_time=restart ? t_start : nothing)
+    initialize_profiles(problem, simcase; restart_time=restart ? t_start : nothing)
     mkpath(save_sim_dir)
     record_memory!("export nodes")
 
@@ -307,6 +308,7 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
 
                     writesolution(problem, simcase, ntime, tn, (uh_tn, ph_tn), (uh_avg, ph_avg))
                     export_fields(problem, simcase, tn, uh_tn, ph_tn)
+                    export_profiles(problem, ntime, tn, uh_tn, ph_tn)
                 end
 
                 if checkpoint_step(ntime, checkpoint_interval)
