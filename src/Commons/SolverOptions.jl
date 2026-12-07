@@ -21,7 +21,9 @@ export petsc_options_airfoil
 export krylov_iterations
 export destroy_petsc_objects
 export set_constant_null_space!
+export copy_to_petsc!
 
+include(joinpath("SolverOptions", "CheckedCopy.jl"))
 
 function vel_kspsetup(ksp)
   pc = Ref{GridapPETSc.PETSC.PC}()
@@ -82,8 +84,9 @@ function Algebra.numerical_setup!(vmsns::VMSPETScNS,A::AbstractMatrix)
   # The sparsity pattern of A never changes: overwrite the values of the
   # existing PETSc matrix instead of creating a new one while the old one and
   # its preconditioner are still alive. PETSc sees a new matrix state, so
-  # KSPSetUp rebuilds the preconditioner as before.
-  @timeit TIMER "copy to PETSc" @time copy!(ns.B, A)
+  # KSPSetUp rebuilds the preconditioner as before. copy_to_petsc! throws if
+  # PETSc refuses an entry (see CheckedCopy.jl).
+  @timeit TIMER "copy to PETSc" @time copy_to_petsc!(ns.B, A)
   @check_error_code PETSC.KSPSetOperators(ns.ksp[],ns.B.mat[],ns.B.mat[])
 
   # Set up the preconditioner here, as GridapPETSc's numerical_setup does,
