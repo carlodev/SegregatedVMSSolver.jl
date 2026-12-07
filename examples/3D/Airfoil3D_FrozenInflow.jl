@@ -73,9 +73,10 @@ meshp = MeshParameters(rank_partition, D, mesh_file)
 simparams = SimulationParameters(timep, physicalp, turbulencep, solverp, exportp)
 
 
-# Boundary values: uh_avg at the nodes of the inlet and the limits. Initial
-# condition: uh and ph (shifted to mean 0 on the outlet). Every process reads
-# the file.
+# Boundary values: uh_avg at the nodes of the inlet and the limits (linear on
+# the nearest points). Initial condition: uh and ph of the nearest point of
+# the file, as a restart (ph shifted to mean 0 on the outlet); method=:linear
+# in FrozenInflowCase to interpolate. Every process reads the file.
 inflow = InflowField(snapshot; velocity="uh_avg")
 simcase = FrozenInflowCase(meshp, simparams, sprob; inflow, snapshot, velocity="uh", pressure="ph")
 

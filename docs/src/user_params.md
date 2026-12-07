@@ -243,7 +243,7 @@ The user can specify and initial velocity in the whole domain:
 ```julia
 intialp = InitialParameters(u0=[0.5,0.1])
 ```
-The package allows to re-start a simulation from a previous stored result: a `.csv` file of points with their velocity and, optionally, their pressure. Each node of the mesh takes the values of the nearest point of the file. The columns are found by name, case ignored:
+The package allows to re-start a simulation from a previous stored result: a `.csv` file of points with their velocity and, optionally, their pressure. By default, each node of the mesh takes the values of the nearest point of the file. The columns are found by name, case ignored:
 
 | | accepted names |
 |---|---|
@@ -266,6 +266,17 @@ intialp = InitialParameters(rans_file; restart_velocity=["Ux", "Uy"], restart_pr
 ```
 
 The log shows the columns used. It is also possible to use a 2D solution to start a 3D simulation: if the z of the file is constant, the points are looked up with (x, y) only, so the solution is the same at every z.
+
+`restart_method` chooses the value at a node:
+
+- `:nearest` (default): the values of the nearest point of the file. They never leave the range of the data, but they are a staircase where the file is coarser than the mesh.
+- `:linear`: a weighted least-squares plane through the nearest points (8 in 2D, 12 in 3D), exact for a linear field and clamped to the range of those points. Where the plane would extrapolate, the node takes the nearest point instead. This happens where the points lie nearly on a line and the node is off it, as between the lines of points of a boundary-layer mesh, or where the node is outside its points. The log gives how often each case happened.
+
+```julia
+intialp = InitialParameters(rans_file; restart_method=:linear)
+```
+
+The nearest points are found with a KD-tree, which gives the same points as comparing every point of the file, much faster.
 
 The initial file can also be created using the advanced boundary layer initialization.
 

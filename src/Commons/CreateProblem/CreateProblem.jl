@@ -14,6 +14,7 @@ using PartitionedArrays
 using CSV
 using DataFrames
 using NearestNeighbors
+using LinearAlgebra: Symmetric, eigen
 using Statistics
 
 using SegregatedVMSSolver

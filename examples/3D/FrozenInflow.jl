@@ -9,9 +9,10 @@
 #   run, frozen: from the whole 2D field at the nodes (InflowField), or from
 #   points along the boundary (InflowTable). Any shape of the inlet. With
 #   synthetic eddies the inlet adds their fluctuation to the average.
-# - The run starts from a snapshot of the same 2D run (interpolated at every
-#   node), not from rest: keep t_endramp = t0 (the default), or the inflow
-#   starts from zero against a developed flow.
+# - The run starts from a snapshot of the same 2D run, read as a restart file
+#   (nearest point, or linear with method=:linear), not from rest: keep
+#   t_endramp = t0 (the default), or the inflow starts from zero against a
+#   developed flow.
 # - The 2D mesh has the airfoil at the same place and angle of attack as the
 #   mesh of the simulation. In 3D the boundary values and the snapshot are the
 #   same at every z.
@@ -31,10 +32,15 @@
 #        the limits with the average (InflowTable).
 #   3. The simulation, in place of Airfoil(meshp, simparams, sprob):
 #
-#        inflow = InflowField("snapshot.csv"; velocity="uh_avg")
+#        inflow = InflowField("snapshot.csv"; velocity="uh_avg")   # method=:linear
 #        # or inflow = InflowTable("inlet.csv", "top.csv", "bottom.csv")
 #        simcase = FrozenInflowCase(meshp, simparams, sprob; inflow, snapshot="snapshot.csv", velocity="uh")
 #        SegregatedVMSSolver.solve(simcase, backend)
+#
+#      The initial condition is the nearest point of the snapshot (method
+#      =:nearest); method=:linear interpolates where the points allow it.
+#      From a steady file (a RANS), the same columns and method in both give
+#      the boundary value as initial condition on the boundary.
 #
 #      Print `inflow` once (REPL) to check the columns used. Tags of the mesh:
 #      "inlet", "limits", "outlet" (p = 0) and the walls `wall_tags` (default
@@ -271,73 +277,24 @@ end
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# The snapshot: fields of the 2D run at scattered points
-
-struct ScatteredData{T}
-    used::String
-    X::Matrix{Float64}   # 2 × N, distinct points
-    tree::T
-    u::Vector{Float64}
-    v::Vector{Float64}
-    p::Union{Nothing,Vector{Float64}}
-end
-
-# The points of a CSV file of the whole 2D run, without the points repeated
-# by an export cell by cell.
-function ScatteredData(file::AbstractString; velocity=nothing, pressure=nothing, with_pressure::Bool=true)
-    x, y, U, p, used = read_points(file; velocity, with_pressure, pressure)
-    X = permutedims(hcat(x, y))
-    ids, _ = distinct_points(X, U, 1e-12 * diagonal(X))
-    X = X[:, ids]
-    return ScatteredData(used, X, KDTree(X), U[1, ids], U[2, ids], p === nothing ? nothing : p[ids])
-end
-
-"""
-    sample(d, px, py, fields, k) -> values
-
-The `fields` (vectors of values at the points of `d`) at (px, py): a linear
-least-squares fit on the `k` nearest points, weighted towards the nearest;
-their weighted mean if they are aligned.
-"""
-function sample(d::ScatteredData, px::Float64, py::Float64, fields::NTuple{M,Vector{Float64}}, k::Int) where {M}
-    idxs, dists = knn(d.tree, [px, py], k)
-    L = maximum(dists)
-    L > 0 || return ntuple(m -> fields[m][idxs[1]], M)
-    s00 = s01 = s02 = s11 = s12 = s22 = 0.0
-    b = zeros(3, M)
-    for i in idxs
-        dx, dy = (d.X[1, i] - px) / L, (d.X[2, i] - py) / L
-        w = 1 / (dx^2 + dy^2 + 0.01)
-        s00 += w; s01 += w * dx; s02 += w * dy
-        s11 += w * dx^2; s12 += w * dx * dy; s22 += w * dy^2
-        for m in 1:M
-            f = fields[m][i]
-            b[1, m] += w * f; b[2, m] += w * dx * f; b[3, m] += w * dy * f
-        end
-    end
-    # The value at (px, py) is the constant term of the fit: first row of the
-    # inverse of the (symmetric) normal matrix, by its cofactors.
-    c00 = s11 * s22 - s12^2
-    c01 = s02 * s12 - s01 * s22
-    c02 = s01 * s12 - s02 * s11
-    det = s00 * c00 + s01 * c01 + s02 * c02
-    det > 1e-8 * s00^3 || return ntuple(m -> b[1, m] / s00, M)
-    return ntuple(m -> (c00 * b[1, m] + c01 * b[2, m] + c02 * b[3, m]) / det, M)
-end
-
-
-# ─────────────────────────────────────────────────────────────────────────────
 # The boundary values from the whole 2D field
 
 """
-    InflowField(file; velocity, k=8)
+    InflowField(file; velocity, method=:linear)
 
-The boundary values from the whole 2D run: a CSV with x, y and the velocity
-columns `velocity`, always given, since the file often has the snapshot too:
-`velocity="uh_avg"` for the ParaView columns uh_avg:0, uh_avg:1, or
-`velocity=["u_avg", "v_avg"]`. At a node of the inlet or of the limits, a
-linear least-squares fit on the `k` nearest points of the file: any shape of
-the boundary, nothing to extract.
+The boundary values from the whole 2D run: a CSV of all its points, with the
+coordinates and the velocity columns `velocity`, always given, since the file
+often has the snapshot too: `velocity="uh_avg"` for the ParaView columns
+uh_avg:0, uh_avg:1, or `velocity=["u_avg", "v_avg"]`. Any shape of the
+boundary, nothing to extract.
+
+At a node of the inlet or of the limits, the value is that of a restart file
+of the package (`RestartData`, looked up with x, y) by `method`: `:linear`, a
+plane through the nearest points, clamped to their range, or the nearest
+point where the plane would extrapolate; `:nearest`, the nearest point. With
+the same file, columns and method for the initial condition
+(`FrozenInflowCase(...; snapshot, velocity, method)`), the initial condition
+on the boundary is the boundary value.
 
 Each (x, y) is computed once and kept: Gridap evaluates the same nodes at
 every step, and in 3D the nodes at the same (x, y) share the value. The points
@@ -345,29 +302,25 @@ of the file stay in memory for the run, on every process.
 """
 struct InflowField{T}
     file::String
-    data::ScatteredData{T}
-    k::Int
+    data::T
     cache::Dict{NTuple{2,Float64},NTuple{2,Float64}}
 end
 
-InflowField(file::AbstractString; velocity, k::Int=8) =
-    InflowField(String(file), ScatteredData(file; velocity, with_pressure=false), k, Dict{NTuple{2,Float64},NTuple{2,Float64}}())
+InflowField(file::AbstractString; velocity, method::Symbol=:linear) =
+    InflowField(String(file), CP.RestartData(file, 2; velocity, method), Dict{NTuple{2,Float64},NTuple{2,Float64}}())
 
 function (f::InflowField)(px::Real, py::Real)
     key = (Float64(px), Float64(py))
     value = get(f.cache, key, nothing)
     value === nothing || return value
-    d = f.data
-    return f.cache[key] = sample(d, key[1], key[2], (d.u, d.v), f.k)
+    U = f.data.U
+    return f.cache[key] = CP.restart_values(f.data, key, (m, i) -> U[m, i], Val(2))
 end
 
 function Base.show(io::IO, f::InflowField)
-    r(a) = round(a; sigdigits=4)
-    X = f.data.X
-    println(io, "InflowField: $(f.file), $(size(X, 2)) points, x from $(r(minimum(X[1, :]))) to $(r(maximum(X[1, :]))), ",
-        "y from $(r(minimum(X[2, :]))) to $(r(maximum(X[2, :])))")
-    println(io, "  columns: $(f.data.used)")
-    print(io, "  u in $(r.(extrema(f.data.u))), v in $(r.(extrema(f.data.v))); k = $(f.k), $(length(f.cache)) nodes computed")
+    println(io, "InflowField: ", f.data)
+    print(io, "  $(length(f.cache)) nodes computed")
+    f.data.method === :linear && print(io, "; ", CP.restart_summary(f.data))
 end
 
 
@@ -376,25 +329,32 @@ end
 
 """
     FrozenInflowCase(meshp, simparams, sprob; inflow, snapshot="", velocity=nothing,
-                     pressure=nothing, wall_tags=["airfoil"], perturbation=0.0, span=NaN, k=8)
+                     pressure=nothing, method=:nearest, wall_tags=["airfoil"], perturbation=0.0, span=NaN)
 
 A case like `Airfoil` with the inflow of a 2D run:
 
 - `inflow`: an [`InflowField`](@ref) or an [`InflowTable`](@ref), the
   velocity on "inlet" and "limits", times the ramp of `TimeParameters`, plus
   the synthetic eddies on the inlet if `TurbulenceParameters` has them.
-- `snapshot`: the CSV of the initial condition, all the points of the 2D run.
-  Its columns: x, y, the velocity as for `InflowTable` (`velocity`, e.g.
-  "uh" for a ParaView export) and the pressure `pressure` (nothing: p, ph or
-  pressure if there, else the pressure starts at 0), shifted to mean 0 on the
-  outlet, where p = 0. Empty: the initial condition of `InitialParameters`,
-  as `Airfoil`.
+- `snapshot`: the CSV of the initial condition, all the points of the 2D run,
+  read and evaluated at the nodes as a restart file of the package
+  (`RestartData`). Its columns: x, y (z) or Points_0, ..., the velocity
+  `velocity` (a name, e.g. "uh" for uh_0, uh_1 or uh:0, uh:1, or the
+  component names; nothing: uh, else uh_avg, else u) and the pressure
+  `pressure` (nothing: ph, ph_avg with an average velocity, else p; none in
+  the file: 0), shifted to mean 0 on the outlet, where p = 0. Empty: the
+  initial condition of `InitialParameters`, as `Airfoil`.
+- `method`: the value at a node, `:nearest`, the nearest point of the
+  snapshot, or `:linear`, a plane through the nearest points, clamped to
+  their range, the nearest point where it would extrapolate (as between the
+  lines of points of a boundary layer). With an `InflowField` of the same
+  file, columns and method, the initial condition on the boundary is the
+  boundary value.
 - `wall_tags`: the tags with zero velocity.
 - `perturbation`, `span` (3D): a small spanwise velocity w, of amplitude
   `perturbation |u_in|`, periodic over the span `span`, added to the
   initial condition so that the flow leaves the 2D state sooner. Not needed
   with synthetic eddies.
-- `k`: points of the snapshot in each fit of the initial condition.
 """
 struct FrozenInflowCase <: VelocityBoundaryCase
     meshp::MeshParameters
@@ -404,20 +364,21 @@ struct FrozenInflowCase <: VelocityBoundaryCase
     snapshot::String
     velocity::Union{Nothing,String,Vector{String}}
     pressure::Union{Nothing,String}
+    method::Symbol
     wall_tags::Vector{String}
     perturbation::Float64
     span::Float64
-    k::Int
 end
 
 function FrozenInflowCase(meshp::MeshParameters, simulationp::SimulationParameters, sprob::StabilizedProblem;
     inflow::Union{InflowField,InflowTable}, snapshot::AbstractString="", velocity=nothing, pressure=nothing,
-    wall_tags=["airfoil"], perturbation::Real=0.0, span::Real=NaN, k::Int=8)
+    method::Symbol=:nearest, wall_tags=["airfoil"], perturbation::Real=0.0, span::Real=NaN)
     isempty(snapshot) || isfile(snapshot) || error("FrozenInflowCase: no snapshot file $snapshot")
+    method in CP.RESTART_METHODS || error("FrozenInflowCase: method $method, one of $(CP.RESTART_METHODS)")
     perturbation > 0 && meshp.D == 3 && !(span > 0) && error("FrozenInflowCase: give the span for the perturbation")
     velocity = velocity === nothing || velocity isa AbstractString ? velocity : String.(collect(velocity))
     return FrozenInflowCase(meshp, simulationp, sprob, inflow, String(snapshot), velocity,
-        pressure === nothing ? nothing : String(pressure), String.(wall_tags), perturbation, span, k)
+        pressure === nothing ? nothing : String(pressure), method, String.(wall_tags), perturbation, span)
 end
 
 # (u, v) or (u, v, w) as a vector of the dimension of the point x: w dropped
@@ -470,25 +431,26 @@ function create_initial_conditions(simcase::FrozenInflowCase, problem::FEProblem
         @warn "FrozenInflowCase: the inflow is ramped from t0 = $t0 to t_endramp = $t_endramp, " *
               "while the run starts from the snapshot: set t_endramp = t0"
 
-    snap = ScatteredData(simcase.snapshot; velocity=simcase.velocity, pressure=simcase.pressure)
-    @info "Initial condition from $(simcase.snapshot): $(size(snap.X, 2)) points, columns $(snap.used)" *
-          (snap.p === nothing ? ", no pressure: 0" : "")
-    k = simcase.k
+    # The snapshot as a restart file, by `method`.
+    D = space_dim(simcase)
+    data = CP.RestartData(simcase.snapshot, D; velocity=something(simcase.velocity, ""),
+        pressure=something(simcase.pressure, ""), method=simcase.method)
+    @info "Initial condition from the snapshot: $data"
     A, Lz = simcase.perturbation * u_in_mag, simcase.span
-    vel = (snap.u, snap.v)
-    u0(x) = plane_velocity(x, sample(snap, x[1], x[2], vel, k)) + spanwise_perturbation(x, A, Lz)
+    u_snap = CP.restart_uh_field(data, D)
+    u0(x) = u_snap(x) + spanwise_perturbation(x, A, Lz)
     uh0 = interpolate(u0, Utn)
 
-    ph0 = if snap.p === nothing
+    ph0 = if data.p === nothing
         interpolate(0.0, Ptn)
     else
-        pres = (snap.p,)
-        p_snap(x) = first(sample(snap, x[1], x[2], pres, k))
+        p_snap = CP.restart_ph_field(data)
         # The 2D run has p = 0 on its own outlet, farther away.
         dΓ = Measure(BoundaryTriangulation(problem.model; tags=["outlet"]), problem.degree)
         p_ref = sum(∫(p_snap)dΓ) / sum(∫(1.0)dΓ)
         interpolate(x -> p_snap(x) - p_ref, Ptn)
     end
+    data.method === :linear && @info "Initial condition, $(CP.restart_summary(data))"
 
     CP.print_initial_conditions((uh0, ph0, uh0, uh0, ph0), simcase, problem)
     return uh0, ph0

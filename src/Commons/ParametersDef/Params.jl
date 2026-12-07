@@ -203,6 +203,8 @@ end
     restart::Bool= (isempty(restartfile)) ? false : true
     restart_velocity::Union{String,Vector{String}} = "" # velocity in restartfile: a name ("uh_avg": uh_avg_0, uh_avg_1, ... or uh_avg:0, ...) or the component names; "": uh, else uh_avg, else u
     restart_pressure::String = "" # pressure column of restartfile; "": ph (ph_avg with an average velocity), else p; none in the file: p = 0
+    restart_method::Symbol = :nearest # value at a node: :nearest point of restartfile, or :linear (plane through the nearest points, clamped; see RestartData)
+    @assert restart_method in (:nearest, :linear) "restart_method: :nearest or :linear"
     checkpoint::String = "" # folder of a checkpoint (ExportParameters.checkpoint_dir) to continue the run from, exactly
     @assert isempty(checkpoint) || !restart "give either restartfile or checkpoint"
 end

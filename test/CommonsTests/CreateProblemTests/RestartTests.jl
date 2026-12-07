@@ -6,11 +6,17 @@ using Gridap
 using GridapDistributed
 using PartitionedArrays
 using DataFrames
+using CSV
+using GridapGmsh: GmshDiscreteModel
+using Gridap.Geometry: get_node_coordinates
 
 using SegregatedVMSSolver.CreateProblem
 using SegregatedVMSSolver.ParametersDef
 
 const CP = SegregatedVMSSolver.CreateProblem
+
+const DU89_MESH = joinpath(@__DIR__, "..", "..", "..", "models", "DU89_2D_A1_M.msh")
+const DU89_RESTART = joinpath(@__DIR__, "..", "..", "..", "restarts", "BL_DU89_2D_A1_M_p.csv")
 
 
 # Restart of the 2D airfoil from its restart file (models/ and restarts/ are
@@ -37,6 +43,8 @@ function test_restart_airfoil(rank_partition, distribute, D)
     V, U, P, Q = creation_fe_spaces(simcase, model, create_boundary_conditions(simcase))
 
     data = CP.RestartData(simcase.simulationp.intialp.restartfile, D)
+    @test data.tree isa CP.NearestNeighbors.KDTree
+    @test data.method === :nearest
     @test data.s == 2
     @test data.p !== nothing
 
@@ -135,6 +143,10 @@ function test_restart_columns()
     @test ip.restart_velocity == "uh_avg" && ip.restart_pressure == "ph_avg"
     @test InitialParameters("file.csv"; restart_velocity=["u", "v"]).restart_velocity == ["u", "v"]
     @test InitialParameters().restart_velocity == ""
+    @test InitialParameters().restart_method === :nearest
+    @test InitialParameters("file.csv"; restart_method=:linear).restart_method === :linear
+    @test_throws AssertionError InitialParameters("file.csv"; restart_method=:cubic)
+    @test_throws ArgumentError CP.RestartData(DataFrame(; xy..., u=[1.0, 2.0], v=[3.0, 4.0]), 2; method=:cubic)
 
     # The time-average file of restarts/: uh_avg and ph_avg, found by default.
     avg_file = joinpath(@__DIR__, "..", "..", "..", "restarts", "SD7003_2D_timeaverage.csv")
@@ -146,10 +158,108 @@ function test_restart_columns()
 end
 
 
+# Two VectorValues equal within atol (isapprox has no method for them).
+vclose(a, b; atol=1e-12) = maximum(abs, (a - b).data) <= atol
+
+# :linear on synthetic files.
+function test_restart_linear()
+    # A linear field on a 2D grid: exact at a node between the points.
+    xs, ys = 0:0.1:1, 0:0.1:1
+    pts = [(x, y) for x in xs for y in ys]
+    f(x, y) = 1 + 2x - 3y
+    g(x, y) = 0.5 - x + y
+    h(x, y) = f(x, y) + g(x, y)
+    df = DataFrame(x=first.(pts), y=last.(pts), u=[f(q...) for q in pts], v=[g(q...) for q in pts], p=[h(q...) for q in pts])
+    r = CP.RestartData(df, 2; method=:linear)
+    u, p = CP.restart_uh_field(r, 2), CP.restart_ph_field(r)
+    for q in ((0.33, 0.47), (0.51, 0.12), (0.77, 0.81))
+        @test vclose(u(VectorValue(q...)), VectorValue(f(q...), g(q...)))
+        @test isapprox(p(VectorValue(q...)), h(q...); atol=1e-12)
+    end
+    @test r.counts == [6, 0, 0]
+    # :nearest is not exact there.
+    @test !vclose(CP.restart_uh_field(CP.RestartData(df, 2), 2)(VectorValue(0.33, 0.47)), VectorValue(f(0.33, 0.47), g(0.33, 0.47)); atol=1e-3)
+    # A point of the file: its values.
+    @test u(VectorValue(xs[4], ys[5])) == VectorValue(f(xs[4], ys[5]), g(xs[4], ys[5]))
+    # A point repeated: counted once.
+    r2 = CP.RestartData(vcat(df, df[1:3, :]), 2; method=:linear)
+    @test size(r2.U, 2) == nrow(df) && occursin("3 repeated", r2.used)
+
+    # A uniform field: the plane is the value ± roundoff, not counted as clamped.
+    df = DataFrame(x=first.(pts), y=last.(pts), u=fill(1.0, length(pts)), v=fill(0.3, length(pts)))
+    r = CP.RestartData(df, 2; method=:linear)
+    @test vclose(CP.restart_uh_field(r, 2)(VectorValue(0.33, 0.47)), VectorValue(1.0, 0.3))
+    @test r.counts == [1, 0, 0]
+
+    # Just outside the grid, a convex field u = 10x²: the plane gives 10.57 at
+    # x = 1.03, above all its points (8.1 and 10): clamped to 10.
+    df = DataFrame(x=first.(pts), y=last.(pts), u=[10x^2 for (x, _) in pts], v=zeros(length(pts)))
+    r = CP.RestartData(df, 2; method=:linear)
+    @test CP.restart_uh_field(r, 2)(VectorValue(1.03, 0.5))[1] == 10.0
+    @test r.counts == [1, 0, 1]
+
+    # Points on two lines x = 0 and x = 1 (lines of a boundary-layer mesh),
+    # a curved profile along them: at a node between the lines its 8 points
+    # are on one line, the plane would extrapolate: the nearest point.
+    yl = collect(0:0.01:1)
+    xl = 1e-4 .* sin.(37 .* yl)            # lines not quite straight
+    df = DataFrame(x=[xl; 1 .+ xl], y=[yl; yl], u=[yl .^ 2; 1 .+ yl .^ 2], v=zeros(2length(yl)))
+    r = CP.RestartData(df, 2; method=:linear)
+    near = CP.RestartData(df, 2)
+    for q in (VectorValue(0.3, 0.506), VectorValue(0.2, 0.123), VectorValue(0.7, 0.9))
+        @test CP.restart_uh_field(r, 2)(q) == CP.restart_uh_field(near, 2)(q)
+    end
+    @test r.counts == [0, 3, 0]
+    @test occursin("100.0% on the nearest point", CP.restart_summary(r))
+
+    # 3D: a linear field on a 3D grid, exact inside.
+    g3 = 0:0.25:1
+    p3 = [(x, y, z) for x in g3 for y in g3 for z in g3]
+    lin(x, y, z) = 1 + x - 2y + 3z
+    df = DataFrame(x=getindex.(p3, 1), y=getindex.(p3, 2), z=getindex.(p3, 3),
+        u=[lin(q...) for q in p3], v=[2 * lin(q...) for q in p3], w=[-lin(q...) for q in p3])
+    r = CP.RestartData(df, 3; method=:linear)
+    @test r.s == 3
+    q = (0.4, 0.55, 0.6)
+    @test vclose(CP.restart_uh_field(r, 3)(VectorValue(q...)), VectorValue(lin(q...), 2 * lin(q...), -lin(q...)))
+    @test r.counts == [1, 0, 0]
+end
+
+# On the DU89 airfoil: the KD-tree finds the nearest point of an exhaustive
+# search at every node of the mesh; :linear stays within the data (it
+# overshot by up to 2.4 near the wall without the shape check and the clamp).
+function test_restart_du89_nodes()
+    if !(isfile(DU89_MESH) && isfile(DU89_RESTART))
+        @info "RestartTests: airfoil mesh or restart file missing, test skipped"
+        return
+    end
+    X = get_node_coordinates(GmshDiscreteModel(DU89_MESH))
+    df = DataFrame(CSV.File(DU89_RESTART))
+    px, py = df.Points_0, df.Points_1
+    data = CP.RestartData(DU89_RESTART, 2)
+    @test size(data.U, 2) == length(px)    # no row dropped: indices as in the file
+    nearest = map(X) do x
+        i = CP.restart_index(data, x)
+        d2 = (px[i] - x[1])^2 + (py[i] - x[2])^2
+        best = minimum((px[j] - x[1])^2 + (py[j] - x[2])^2 for j in eachindex(px))
+        d2 <= best * (1 + 1e-12)
+    end
+    @test all(nearest)
+
+    lin = CP.RestartData(DU89_RESTART, 2; method=:linear)
+    u = CP.restart_uh_field(lin, 2)
+    lo, hi = extrema(df.uh_0)
+    @test all(x -> lo <= u(x)[1] <= hi, X)
+    @test sum(lin.counts[1:2]) == length(X)
+end
+
+
 function main(distribute)
     @test test_restart_airfoil((2, 2), distribute, 2)
     test_restart_3d()
     test_restart_columns()
+    test_restart_linear()
+    test_restart_du89_nodes()
 end
 
 
