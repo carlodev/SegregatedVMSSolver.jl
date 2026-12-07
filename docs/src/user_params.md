@@ -243,14 +243,29 @@ The user can specify and initial velocity in the whole domain:
 ```julia
 intialp = InitialParameters(u0=[0.5,0.1])
 ```
-The package allows to re-start a simulation from a previous stored result.
-It can read a `.csv` file with the headers: `Points_0 Points_1 Points_2 uh_0 uh_1 uh_2 ph`. The `ph` is optional. For each node coordinates `x y z` the velocity in the 3 directions is specified. Check in folder `restarts` for examples of files.
-It is also possible to use a 2D solution to start a 3D simulation.
+The package allows to re-start a simulation from a previous stored result: a `.csv` file of points with their velocity and, optionally, their pressure. Each node of the mesh takes the values of the nearest point of the file. The columns are found by name, case ignored:
+
+| | accepted names |
+|---|---|
+| coordinates | `x y z`, `Points_0 Points_1 Points_2`, `Points:0 Points:1 Points:2` (ParaView), `Point_0 Point_1 Point_2` |
+| velocity | `uh_0 uh_1 uh_2` (or `uh:0 ...`), else `uh_avg_0 uh_avg_1 uh_avg_2`, else `u_0 ...` / `U:0 ...`, else `u v w` |
+| pressure | `ph` (`ph_avg` with the average velocity), else the other one, else `p` or `pressure`; none: p = 0 |
+
+The third coordinate and the third velocity component can be left out (2D file, w = 0). Rows with missing or non-finite values are dropped. Check in folder `restarts` for examples of files.
 
 ```julia
 airfoil_restart_file = joinpath(@__DIR__,"..", "..", "restarts", "BL_DU89_2D_A1_M.csv")
 intialp = InitialParameters(airfoil_restart_file)
 ```
+
+When the file has several fields, for example the velocity `uh` and its time average `uh_avg`, `uh` is used by default. Choose the fields with `restart_velocity` (a name, or the names of the components) and `restart_pressure`:
+
+```julia
+intialp = InitialParameters(airfoil_restart_file; restart_velocity="uh_avg")   # with ph_avg if in the file
+intialp = InitialParameters(rans_file; restart_velocity=["Ux", "Uy"], restart_pressure="p")
+```
+
+The log shows the columns used. It is also possible to use a 2D solution to start a 3D simulation: if the z of the file is constant, the points are looked up with (x, y) only, so the solution is the same at every z.
 
 The initial file can also be created using the advanced boundary layer initialization.
 
