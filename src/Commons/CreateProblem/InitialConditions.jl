@@ -1,31 +1,27 @@
 """
     create_initial_conditions(simcase::SimulationCase)
 
-It creates the initial conditions for velocity and pressure. If `restart` is `true` then the velocity and the pressure field are interpoled on the specified DataFrame.  
+It creates the initial conditions for velocity and pressure. If `restart` is `true`, the velocity and the pressure are those of the nearest point of the restart file (see [`RestartData`](@ref)).
 """
 function create_initial_conditions(simcase::VelocityBoundaryCase, problem::FEProblem)
     (; Utn, Ptn) = problem ## initial fields
 
-    (; restart, u0) = initial_params(simcase)
+    (; restart, u0, restartfile, restart_velocity, restart_pressure) = initial_params(simcase)
     D = space_dim(simcase)
 
     Ut0 = Utn
     Pt0 = Ptn
 
-    uh0v = VectorValue(u0[1:D]...)
-    uh0 = interpolate(uh0v, Ut0)
-    ph0 = interpolate(0.0, Pt0)
-
     if restart
-        (; restartfile) = initial_params(simcase)
-        restart_df = DataFrame(CSV.File(restartfile))
-        tree, s, = create_search_tree(restart_df) 
-        uh_0 = restart_uh_field(D,s,tree,restart_df)
-        ph_0 = restart_ph_field(tree,s,restart_df)
-        uh0 = interpolate(uh_0, Ut0)
-        ph0 = interpolate(ph_0, Pt0)
+        data = RestartData(restartfile, D; velocity=restart_velocity, pressure=restart_pressure)
+        @info "Initial condition from the restart file: $data"
+        uh0 = interpolate(restart_uh_field(data, D), Ut0)
+        ph0 = interpolate(restart_ph_field(data), Pt0)
+    else
+        uh0 = interpolate(VectorValue(u0[1:D]...), Ut0)
+        ph0 = interpolate(0.0, Pt0)
     end
-    
+
     
     print_initial_conditions((uh0,ph0,uh0,uh0,ph0), simcase,problem)
 
