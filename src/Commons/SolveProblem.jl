@@ -19,8 +19,10 @@ using SegregatedVMSSolver.Interfaces
 using SegregatedVMSSolver.Profiling
 
 export solve_case
+export SimulationDiverged
 
 include("Checkpoint.jl")
+include("Divergence.jl")
 
 
 """
@@ -138,7 +140,7 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
 
     (; t0, dt, tF) = time_params(simcase)
     (; petsc_options, matrix_freq_update, M,
-    a_err_threshold, θ, Number_Skip_Expansion, petsc_gc_interval) = solver_params(simcase)
+    a_err_threshold, θ, Number_Skip_Expansion, petsc_gc_interval, max_diverging_steps) = solver_params(simcase)
 
     (; checkpoint_interval, checkpoint_dir) = export_params(simcase)
     check_checkpoint_interval(checkpoint_interval, matrix_freq_update)
@@ -171,6 +173,7 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
         record_memory!("PETSc initial setup")
 
         n_updates = 0
+        divergence = DivergenceMonitor(max_diverging_steps)
         # Buffer of the extrapolated velocity ũ, see update_ũ!.
         ũ_buffer = pazeros(V_.um)
 
@@ -226,7 +229,9 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
                         fill!(V_.Δa_star, 0.0)
 
                         solve_velocity!(ns1, M_, V_, dt, θ)
+                        check_linear_solve(ns1, "velocity", ntime, tn)
                         solve_pressure!(ns2, M_, V_, dt)
+                        check_linear_solve(ns2, "pressure", ntime, tn)
 
                         @timeit TIMER "velocity/pressure update" begin
                             Δpm1 = GridapDistributed.change_ghost(V_.Δpm1, M_.Aup)
@@ -246,6 +251,10 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
                             # update pressure
                             V_.pm .+= Δpm1
 
+                            norm_Δa = pvnorm(Δa_cg)
+                            norm_Δp = pvnorm(Δpm1)
+                            check_finite_corrections(norm_Δa, norm_Δp, ntime, tn)
+
                             if m == 0
                                 copy!(V_.sum_pm, Δpm1)
 
@@ -253,8 +262,8 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
                                     @. a = da
                                 end
 
-                                norm_Δa0 = pvnorm(Δa_cg)
-                                norm_Δp0 = pvnorm(Δpm1)
+                                norm_Δa0 = norm_Δa
+                                norm_Δp0 = norm_Δp
                             else
                                 V_.sum_pm .+= Δpm1
                                 map(own_values(V_.am), own_values(Δa_cg)) do a, da
@@ -262,8 +271,8 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
                                 end
                             end
 
-                            err_norm_Δa0 = norm_Δa0 / pvnorm(Δa_cg)
-                            err_norm_Δp0 = norm_Δp0 / pvnorm(Δpm1)
+                            err_norm_Δa0 = norm_Δa0 / norm_Δa
+                            err_norm_Δp0 = norm_Δp0 / norm_Δp
                         end
 
                         evaluate_convergence(err_norm_Δa0, "velocity")
@@ -271,6 +280,7 @@ function solve_case(problem::FEProblem, simcase::SimulationCase)
 
                         m += 1
                     end
+                    end_of_step!(divergence, err_norm_Δa0, err_norm_Δp0, ntime, tn)
                 end
 
                 @info "solution time at t = $tn : $time_solve s"

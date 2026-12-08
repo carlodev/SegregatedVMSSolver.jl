@@ -19,6 +19,7 @@ export petsc_options
 export create_PETSc_setup
 export petsc_options_airfoil
 export krylov_iterations
+export ksp_converged_reason
 export destroy_petsc_objects
 export set_constant_null_space!
 export copy_to_petsc!
@@ -139,6 +140,22 @@ function krylov_iterations(vmsns::VMSPETScNS)
   its = Ref{PetscInt}()
   @check_error_code PETSC.KSPGetIterationNumber(vmsns.ns.ksp[],its)
   return Int(its[])
+end
+
+"""
+    ksp_converged_reason(vmsns::VMSPETScNS) -> Int
+
+PETSc's `KSPConvergedReason` of the last solve: positive if it converged,
+negative if it diverged (e.g. -9, `KSP_DIVERGED_NANORINF`). The same on every
+rank.
+"""
+function ksp_converged_reason(vmsns::VMSPETScNS)
+  reason = Ref{Cint}()
+  # KSPGetConvergedReason, which GridapPETSc 0.5.3 does not wrap. The reason
+  # is a C enum.
+  f = Base.Libc.Libdl.dlsym(GridapPETSc.libpetsc_handle[], :KSPGetConvergedReason)
+  @check_error_code ccall(f, PETSC.PetscErrorCode, (PETSC.KSP, Ptr{Cint}), vmsns.ns.ksp[], reason)
+  return Int(reason[])
 end
 
 function Algebra.solve!(x::PartitionedArrays.PVector,vmsns::VMSPETScNS,b::PartitionedArrays.PVector)

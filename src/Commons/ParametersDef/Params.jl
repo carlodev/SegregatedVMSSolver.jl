@@ -124,6 +124,8 @@ end
     @assert petsc_gc_interval >= 0 "petsc_gc_interval must be >= 0"
     lumping::Symbol=:hrz #diagonal approximation of ML⁻¹ in the velocity correction: :hrz (HRZ-lumped mass, valid for every element) or :rowsum (legacy, before 2026-11: row sums of ML, recomputed at every matrix update; some are not positive, e.g. on P2 triangles and tetrahedra)
     @assert lumping in (:hrz, :rowsum) "lumping must be :hrz or :rowsum, got $lumping"
+    max_diverging_steps::Int64=3 #the run stops with SimulationDiverged when more than max_diverging_steps consecutive time steps diverge: their inner iterations end with a velocity or pressure correction larger than the first one. It also stops at once on a NaN/Inf correction or a linear solve that PETSc stops with DIVERGED_NANORINF or DIVERGED_PC_FAILED
+    @assert max_diverging_steps >= 0 "max_diverging_steps must be >= 0, got $max_diverging_steps"
 end
 
 

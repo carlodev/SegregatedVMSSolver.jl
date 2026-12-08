@@ -39,3 +39,4 @@ end
 @publish ExportUtility read_profile_field
 @publish ParametersDef InitialParameters
 
+@publish SolveProblem SimulationDiverged

@@ -132,7 +132,18 @@ options = petsc_options(pres_ksp="cg", pres_pc="asm") * " -pres_pc_asm_type basi
 
 On the 3D Taylor–Green vortex, Q1, N = 64, on 8 processes, the first pressure solve took 6 iterations with GAMG and 69 with the symmetric ASM, while the restricted ASM had not converged after 10000. On one process both variants of ASM are the same.
 
-**Failed solves.** The solver does not stop when a linear solve does not converge: it prints PETSc's reason (`-vel_ksp_converged_reason`, `-pres_ksp_converged_reason` in `petsc_options`) and goes on with the increment it has. To stop the run with an error instead, append `-vel_ksp_error_if_not_converged true -pres_ksp_error_if_not_converged true`.
+**Failed solves.** When a linear solve does not converge, the solver prints PETSc's reason (`-vel_ksp_converged_reason`, `-pres_ksp_converged_reason` in `petsc_options`) and goes on with the increment it has, except for two reasons that mean the increment is not usable: `DIVERGED_NANORINF` (NaN or Inf) and `DIVERGED_PC_FAILED`. These stop the run with a `SimulationDiverged` error. The others, such as `DIVERGED_ITS` or `DIVERGED_INDEFINITE_PC`, can occur at every solve of a run whose inner iterations converge, so they do not stop it. To stop the run on any failed solve, append `-vel_ksp_error_if_not_converged true -pres_ksp_error_if_not_converged true`.
+
+**Divergence.** The run also stops with a `SimulationDiverged` error:
+
+- at once, when a velocity or pressure correction contains NaN or Inf;
+- when more than `max_diverging_steps` consecutive time steps diverge (3 by default). A time step diverges when its inner iterations end with a velocity or pressure correction larger than the first one: the last `Simulation not converging` warning of the step. Each diverging step logs a warning with the count so far, and a step that does not diverge resets it.
+
+```julia
+solverp = SolverParameters(max_diverging_steps=10)  # tolerate up to 10 consecutive diverging steps
+```
+
+With MPI, every process stops at the same time step, process 0 prints the error and the job ends with an error code. The files written before (results, checkpoints) are kept.
 
 
 !!! info "Using HYPRE" 
