@@ -94,7 +94,7 @@ The checkpoint holds the state of the run, not its parameters: the restarted run
 - the physical, solver and stabilization parameters, `time_window`, and the inflow (`TurbulenceParameters`);
 - the Julia and package versions (see [Checkpoint files](@ref)).
 
-The output settings can change: `vtu_interval`, `vtu_export`, `log_dir`, and `checkpoint_interval` (still a multiple of `matrix_freq_update`). To continue the HDF5 surface files, keep `name_tags` and `fieldexport` (see below).
+The output settings can change: `vtu_interval`, `vtu_export`, `log_dir`, and `checkpoint_interval` (still a multiple of `matrix_freq_update`). To continue the HDF5 surface export, keep `name_tags` and `fieldexport` (see below).
 
 A changed solver parameter, for example the preconditioner, does not stop the restart: the run continues from the saved state, but it no longer gives the same solution as a run without interruption.
 
@@ -105,8 +105,8 @@ The steps between the checkpoint and the end of the interrupted run are computed
 | output | after a restart |
 |---|---|
 | `.vtu` fields (`save_sim_dir`) | Each file is named after the time of its step. The same steps are written, because `vtu_interval` counts steps from `t0`, and the steps computed again replace the old files. |
-| HDF5 surface export (`<surface_dir>/<tag>.h5`) | Continued: the steps after the checkpoint are removed, then the run appends its own. The run stops if the file does not hold the same nodes and fields; move the file away to start a new one. |
-| profile lines (`<surface_dir>/<name>.h5`) | Continued, as the HDF5 surface export: the samples after the checkpoint are removed. The run stops if the file does not hold the same points and fields. |
+| HDF5 surface export (folder `<surface_dir>/<tag>`) | Continued: the step files after the checkpoint are removed, then the run writes its own. The run stops if `geometry.h5` does not hold the same nodes and fields; move the folder away to start a new one. A file `<surface_dir>/<tag>.h5` of an earlier version is left as it is, with a warning, and the run writes its steps to the folder. |
+| profile lines (folder `<surface_dir>/<name>`) | Continued, as the HDF5 surface export: the samples after the checkpoint are removed. The run stops if `geometry.h5` does not hold the same points and fields. |
 | CSV surface export (`surface_format=:csv`) | One file per field and time step: the steps computed again replace the old files. |
 | diagnostic CSV files (`TGV_*_ERRRORS.csv`, `Enstrophy_EK.csv`) | Appended: the steps between the checkpoint and the end of the interrupted run appear twice. Keep the last row of each time when you read them. |
 
@@ -119,7 +119,7 @@ The restart stops with an error before the first step when:
 - a part file is not from the step recorded in `checkpoint.jls`, or its size does not match the partition of this run;
 - the checkpoint is not at a step of this run (different `t0` or `dt`, or `tF` before the checkpoint);
 - with a synthetic-eddy inflow, the number of eddies is different;
-- an HDF5 surface file holds other nodes or other fields.
+- the folder of an HDF5 surface export or of profile lines holds other nodes (points) or other fields.
 
 !!! warning "A run stopped while it writes a checkpoint"
     The part files are replaced one by one, and `checkpoint.jls` is replaced last. If the run stops while it writes a checkpoint, some part files can already hold the new step while `checkpoint.jls` still refers to the previous one. The restart then stops with the error `part_<p>.jls is not part <p> of the checkpoint of step <n>`, and neither checkpoint can be used. Writing a checkpoint takes a small fraction of the interval, but on a long run, keep a copy of the folder after a checkpoint is written.

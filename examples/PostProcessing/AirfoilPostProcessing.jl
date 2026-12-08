@@ -2,8 +2,10 @@
 # lift and drag, separation point.
 #
 # Run it in the folder where the simulation ran (examples/2D/Airfoil2D.jl
-# writes Results/airfoil.h5). Results folders of the former CSV export are
-# read the same way. See the "Post Processing" page of the documentation.
+# writes the folder Results/airfoil, one file per time step), also during the
+# simulation. Results/airfoil.h5 of pack_steps or of earlier versions, and
+# Results folders of the former CSV export, are read the same way. See the
+# "Post Processing" page of the documentation.
 
 using SegregatedVMSSolver
 using SegregatedVMSSolver.ReadAirfoilResults

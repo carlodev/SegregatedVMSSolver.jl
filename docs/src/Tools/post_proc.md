@@ -13,10 +13,10 @@ using SegregatedVMSSolver.ReadAirfoilResults
 
 ## Reading the results
 
-[`SurfaceData`](@ref) reads the export of one tag. Give it the HDF5 file, or the folder that holds it; a folder of the former CSV export (`airfoil_nodes_0.0.csv`, `airfoil_ph_<t>.csv`, ...) is read the same way, so older runs stay usable.
+[`SurfaceData`](@ref) reads the export of one tag: the folder of the tag, with one file per time step, as the solver writes it, or the folder that holds it. A file packed by [`pack_steps`](@ref SegregatedVMSSolver.ExportUtility.pack_steps) (or written by an earlier version, `Results/airfoil.h5`) and a folder of the former CSV export (`airfoil_nodes_0.0.csv`, `airfoil_ph_<t>.csv`, ...) are read the same way, so older runs stay usable.
 
 ```julia
-s = SurfaceData("Results"; tag="airfoil")   # Results/airfoil.h5, or the CSV files
+s = SurfaceData("Results"; tag="airfoil")   # Results/airfoil/, Results/airfoil.h5, or the CSV files
 s.nodes       # 3 × N coordinates (z = 0 in 2D)
 s.normals     # 3 × N unit normals, from the body into the fluid
 s.times       # exported times
@@ -34,7 +34,9 @@ p_avg = time_average(s, "ph"; steps)  # single pass over the steps
 h = force_history(s; steps)           # forces of the solver (field "force"): h.time, h.pressure, h.viscous
 ```
 
-`surface_to_csv(s, "Results_csv")` writes an HDF5 export in the former CSV format (without the forces, which that format does not have).
+A running simulation can be read: `SurfaceData` holds the steps complete when it is built, and the solver never changes a step file once written. Build it again to see the steps written since.
+
+`pack_steps("Results/airfoil")` writes the folder to one file, `Results/airfoil.h5`, read as the folder: useful to archive a run, or where the number of files is limited. `surface_to_csv(s, "Results_csv")` writes an HDF5 export in the former CSV format (without the forces, which that format does not have).
 
 ## Airfoil coefficients
 

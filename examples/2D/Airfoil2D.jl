@@ -29,10 +29,10 @@ physicalp = PhysicalParameters(Re=Re)
 solverp = SolverParameters(matrix_freq_update=10,M=10,Number_Skip_Expansion=1e5,petsc_options=solver_options)
 # Profile lines, normal to the chord, sampled every 5 steps (read by
 # examples/PostProcessing/AirfoilProfiles.jl):
-# - Results/body.h5: at x/c = 0.5, 0.55, ..., 0.8, from the upper wall up to
+# - Results/body: at x/c = 0.5, 0.55, ..., 0.8, from the upper wall up to
 #   y/c = 0.2 and from the lower wall down to y/c = -0.2, the points clustered
 #   at the wall (spacing growing by 6% from one point to the next);
-# - Results/wake.h5: behind the trailing edge, from the chord line, uniform.
+# - Results/wake: behind the trailing edge, from the chord line, uniform.
 α = 1.0 # angle of attack of the airfoil in the mesh, degrees
 profiles = [ProfileLines(name="body", xc=0.5:0.05:0.8, α=α, y_top=0.2, y_bottom=-0.2,
                 npoints=80, stretching=1.06, fields=["uh", "ph"], every=5),
@@ -40,7 +40,8 @@ profiles = [ProfileLines(name="body", xc=0.5:0.05:0.8, α=α, y_top=0.2, y_botto
                 npoints=61, stretching=1.0, every=5)]
 
 # Surface export of the airfoil wall, with the pressure and viscous force on
-# it: Results/airfoil.h5, read by examples/PostProcessing/AirfoilPostProcessing.jl
+# it: the folder Results/airfoil (one file per step), read by
+# examples/PostProcessing/AirfoilPostProcessing.jl
 exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["uh","ph","friction","force"]],
     profiles=profiles)
 

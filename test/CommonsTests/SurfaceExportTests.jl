@@ -7,7 +7,7 @@ using PartitionedArrays
 using HDF5
 using SegregatedVMSSolver
 using SegregatedVMSSolver.ParametersDef: FEProblem
-using SegregatedVMSSolver.ExportUtility: SurfaceExporter, write_step!
+using SegregatedVMSSolver.ExportUtility: SurfaceExporter, write_step!, pack_steps, step_files, StepSeries, PackedSeries
 using SegregatedVMSSolver.ReadAirfoilResults: SurfaceData, force_history, read_field
 
 # Surface export of the whole boundary of a unit square/cube, for analytic
@@ -39,7 +39,19 @@ function test_surface_export(distribute, D, order)
         write_step!(e, 0.1, uh, ph)
         write_step!(e, 0.2, uh, ph)
 
-        h5open(joinpath(dir, "boundary.h5")) do f
+        # One file per step, and the geometry, in the folder of the tag; no
+        # temporary file left.
+        folder = joinpath(dir, "boundary")
+        @test sort(readdir(folder)) == ["boundary_0.1.h5", "boundary_0.2.h5", "geometry.h5"]
+        h5open(joinpath(folder, "boundary_0.2.h5")) do f
+            @test HDF5.attrs(f)["time"] == 0.2
+            @test sort(keys(f)) == ["friction", "ph", "uh"]
+        end
+
+        # Packed into one file, the layout of the single-file export.
+        file = pack_steps(folder)
+        @test file == joinpath(dir, "boundary.h5")
+        h5open(file) do f
             # Nodes of a Lagrangian space of order `order` on the boundary.
             m = order * n + 1
             nnodes = m^D - (m - 2)^D
@@ -67,8 +79,17 @@ function test_surface_export(distribute, D, order)
             @test all(fr[on_y_faces, 2] .≈ -1)
         end
 
+        # The folder and the packed file read the same.
+        sf, sp = SurfaceData(folder), SurfaceData(file)
+        @test sf.source.series isa StepSeries && sp.source.series isa PackedSeries
+        @test sf.nodes == sp.nodes && sf.times == sp.times == [0.1, 0.2] && sf.fields == sp.fields
+        @test all(read_field(sf, name, k) == read_field(sp, name, k) for name in sf.fields, k in 1:2)
+        @test SurfaceData(dir; tag="boundary").source.series isa StepSeries # the folder before the file
+
+        # A new run removes the steps of the earlier one.
         ν = 0.1
         e = SurfaceExporter(problem, "boundary", ["ph", "force"]; order, dir, ν)
+        @test isempty(step_files(folder))
         pressure, viscous = write_step!(e, 0.1, uh, ph)
         @test pressure ≈ collect(1.0:D)
         @test maximum(abs, viscous) < 1e-12
@@ -81,7 +102,8 @@ function test_surface_export(distribute, D, order)
         @test pressure ≈ (D == 2 ? [0.0, -0.5] : [0.0, -2.0, 0.0]) atol = 1e-12
         @test viscous ≈ [ν; zeros(D - 1)] atol = 1e-12
 
-        s = SurfaceData(joinpath(dir, "bottom.h5"))
+        bottom = joinpath(dir, "bottom")
+        s = SurfaceData(bottom)
         @test s.fields == ["ph", "force"]
         @test s.span == 1.0
         h = force_history(s)
@@ -89,17 +111,21 @@ function test_surface_export(distribute, D, order)
         @test size(h.pressure) == size(h.viscous) == (3, 3)
         @test h.pressure[1:D, 3] ≈ pressure && h.viscous[1:D, 3] ≈ viscous
         @test read_field(s, "force", 2) == hcat(h.pressure[:, 2], h.viscous[:, 2])
-        h5open(joinpath(dir, "bottom.h5")) do f
+        @test force_history(SurfaceData(pack_steps(bottom))) == h
+        h5open(joinpath(bottom, "geometry.h5")) do f
             @test read(HDF5.attributes(f)["nu"]) == ν
         end
 
-        # Restart from t = 0.2: the forces after it are dropped with the fields.
+        # Restart from t = 0.2: the steps after it are removed.
         SurfaceExporter(problem, "bottom", ["ph", "force"]; order, dir, ν, restart_time=0.2)
-        h5open(joinpath(dir, "bottom.h5")) do f
-            @test read(f["time"]) == [0.1, 0.2]
-            @test size(f["force_pressure"]) == size(f["force_viscous"]) == (D, 2)
-            @test size(f["ph"], 2) == 2
-        end
+        s = SurfaceData(bottom)
+        @test s.times == [0.1, 0.2]
+        @test size(force_history(s).pressure) == (3, 2)
+        write_step!(e, 0.3, uh, ph)
+        @test SurfaceData(bottom).times == [0.1, 0.2, 0.3]
+        # Another set of fields cannot continue the folder.
+        @test_throws ErrorException SurfaceExporter(problem, "bottom", ["ph"]; order, dir, restart_time=0.2)
+        @test SurfaceData(bottom).times == [0.1, 0.2, 0.3]
 
         @test_throws ArgumentError SurfaceExporter(problem, "bottom", ["force"]; order, dir)
     end

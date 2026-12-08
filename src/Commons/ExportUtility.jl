@@ -22,11 +22,13 @@ export export_fields
 export SurfaceExporter
 export ProfileLines, ProfileData, profile_statistics, line_profile, read_profile_field
 export initialize_profiles, export_profiles
+export pack_steps
 
 using SegregatedVMSSolver
 using SegregatedVMSSolver.ParametersDef
 using SegregatedVMSSolver.Interfaces
 
+include(joinpath("Export", "StepFiles.jl"))
 include(joinpath("Export", "SurfaceExport.jl"))
 include(joinpath("Export", "SurfaceExportCSV.jl"))
 include(joinpath("Export", "ProfileLines.jl"))

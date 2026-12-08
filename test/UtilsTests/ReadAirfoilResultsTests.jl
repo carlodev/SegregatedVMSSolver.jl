@@ -26,6 +26,35 @@ function write_hdf5(s::SurfaceData, file)
     return file
 end
 
+# Write `s` in the layout of the solver's export: one file per step in the
+# folder `dir`, and the geometry.
+function write_steps(s::SurfaceData, dir; forces=nothing)
+    D, N = s.D, size(s.nodes, 2)
+    mkpath(dir)
+    h5open(joinpath(dir, "geometry.h5"), "w") do f
+        f["nodes"] = s.nodes[1:D, :]
+        f["normals"] = s.normals[1:D, :]
+        f["tangents"] = s.tangents[1:D, :]
+        f["owner"] = ones(Int32, N)
+        a = HDF5.attributes(f)
+        a["tag"], a["dimension"], a["order"] = s.tag, D, 1
+        a["fields"] = join(forces === nothing ? s.fields : [s.fields; "force"], ",")
+    end
+    for (k, t) in enumerate(s.times)
+        h5open(joinpath(dir, "$(s.tag)_$(t).h5"), "w") do f
+            HDF5.attributes(f)["time"] = t
+            for name in s.fields
+                v = read_field(s, name, k)
+                f[name] = name in SCALARS ? v : v[1:D, :]
+            end
+            if forces !== nothing
+                f["force_pressure"], f["force_viscous"] = forces.pressure[:, k], forces.viscous[:, k]
+            end
+        end
+    end
+    return dir
+end
+
 same_data(a::SurfaceData, b::SurfaceData) = a.nodes == b.nodes && a.normals == b.normals && a.times == b.times &&
     a.fields == b.fields && all(read_field(a, f, k) == read_field(b, f, k) for f in a.fields, k in eachindex(a.times))
 
@@ -92,6 +121,23 @@ const STORED = Dict("Results2D" => (nodes=280, lines=280, α=1.0), "Results3D" =
         csv = joinpath(tmp, "csv")
         surface_to_csv(h5, csv)
         @test same_data(SurfaceData(csv), s)
+
+        # One file per step, as the solver writes it: read from the folder of
+        # the tag, or from the folder that holds it (before airfoil.h5).
+        steps = write_steps(s, joinpath(tmp, "airfoil"))
+        @test same_data(SurfaceData(steps), s)
+        @test SurfaceData(tmp).source.series isa ReadAirfoilResults.StepSeries
+        @test same_data(SurfaceData(tmp), s)
+        # A step written since is read by a new SurfaceData.
+        cp(joinpath(steps, "airfoil_$(s.times[2]).h5"), joinpath(steps, "airfoil_9.5.h5"))
+        @test SurfaceData(steps).times == [s.times; 9.5]
+        rm(joinpath(steps, "airfoil_9.5.h5"))
+        # Files that are not steps are left out.
+        touch(joinpath(steps, "airfoil_0.3.h5.tmp"))
+        @test SurfaceData(steps).times == s.times
+        # Packed into one file.
+        packed = pack_steps(steps; file=joinpath(tmp, "packed.h5"))
+        @test same_data(SurfaceData(packed), s)
     end
 end
 
@@ -150,6 +196,12 @@ end
         # The former CSV format has no forces.
         surface_to_csv(h5, joinpath(tmp, "csv"))
         @test SurfaceData(joinpath(tmp, "csv")).fields == ["uh", "ph", "friction"]
+        # The same forces from one file per step.
+        steps = SurfaceData(write_steps(s, joinpath(tmp, "steps"); forces=(; pressure, viscous)))
+        @test steps.fields == ["uh", "ph", "friction", "force"]
+        @test force_history(steps) == force_history(h5)
+        @test force_history(steps; steps=2:2).pressure == force_history(h5; steps=2:2).pressure
+        @test read_field(steps, "force", 2) == read_field(h5, "force", 2)
     end
 end
 

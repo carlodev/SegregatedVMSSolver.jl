@@ -73,7 +73,8 @@ turbulencep = TurbulenceParameters(TI, Vboxinfo, physicalp, PlaneInlet(x_inlet=-
 # assembly per step.
 solverp = SolverParameters(M=25, Number_Skip_Expansion=1e5, petsc_options=petsc_options_cstm(), matrix_freq_update=5)
 # Surface export of the airfoil wall, with the pressure and viscous force on
-# it: Results/airfoil.h5 (see examples/PostProcessing/AirfoilPostProcessing.jl).
+# it: the folder Results/airfoil, one file per step (see
+# examples/PostProcessing/AirfoilPostProcessing.jl).
 # On many processes, do not write the model and the initial conditions.
 exportp = ExportParameters(printinitial=false, printmodel=false, name_tags=["airfoil"], fieldexport=[["ph","friction","force"]])
 

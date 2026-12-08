@@ -1,19 +1,23 @@
 # Export of fields on tagged boundaries (surface export), HDF5 format: one
-# file per tag, `<surface_dir>/<tag>.h5`, written by the main part.
+# folder per tag, `<surface_dir>/<tag>/`, written by the main part with one
+# file per time step (see StepFiles.jl), so it can be read during the run.
 #
+# geometry.h5:
 #   nodes[c, node]          coordinates of the nodes (D × N)
 #   normals[c, node]        unit normal, from the body to the fluid (D × N)
 #   tangents[c, node]       unit tangent used for the friction, rotation(normal)
 #   owner[node]             part that owns the node
-#   time[t]                 times of the exported steps
-#   ph[node, t]             pressure
-#   friction[node, t]       (∇uᵀ·n)·t, not multiplied by the viscosity
-#   uh[c, node, t]          velocity
-#   force_pressure[c, t]    field "force": ∫_Γ -p n dΓ, pressure force on the body
-#   force_viscous[c, t]     field "force": ∫_Γ ν (∇u + ∇uᵀ)·n dΓ, viscous force on the body
+# <tag>_<t>.h5, at the time t (attribute `time`):
+#   ph[node]                pressure
+#   friction[node]          (∇uᵀ·n)·t, not multiplied by the viscosity
+#   uh[c, node]             velocity
+#   force_pressure[c]       field "force": ∫_Γ -p n dΓ, pressure force on the body
+#   force_viscous[c]        field "force": ∫_Γ ν (∇u + ∇uᵀ)·n dΓ, viscous force on the body
 #
-# Attributes: tag, dimension, order, fields, nu (kinematic viscosity) and span
-# (extent of the faces along z in 3D, 1 in 2D).
+# Attributes of geometry.h5: tag, dimension, order, fields, nu (kinematic
+# viscosity) and span (extent of the faces along z in 3D, 1 in 2D).
+# `pack_steps` writes the folder as one file `<tag>.h5`, with the steps along
+# a last dimension (ph[node, t], uh[c, node, t], force_pressure[c, t], ...).
 #
 # The nodes are those of a scalar Lagrangian space of the solver's order on
 # the tagged faces: the vertices, plus the edge and face nodes for order ≥ 2.
@@ -110,13 +114,13 @@ end
     SurfaceExporter
 
 Export of fields at the nodes of the faces with one tag, and of the force on
-these faces, built once by `initialize_export_nodes`; `write_step!` appends
-one time step to its file.
+these faces, built once by `initialize_export_nodes`; `write_step!` writes
+the file of one time step to its folder.
 """
 struct SurfaceExporter{Tt,Tp,Tf,Tn,Tτ,Tg,Tw}
     tag::String
     fields::Vector{String}
-    file::String
+    dir::String     # folder of the series, <surface_dir>/<tag>
     D::Int
     nnodes::Int
     trian::Tt       # tagged faces, with the ghost faces of each part
@@ -134,19 +138,15 @@ field_components(name::AbstractString, D::Int) = name == "uh" ? D : 1
 "Fields of `e` exported at the nodes (all but the force)."
 nodal_fields(e::SurfaceExporter) = filter(!=("force"), e.fields)
 
-"Datasets of the file of `e` that grow with the time steps."
-time_datasets(e::SurfaceExporter) =
-    ["time"; [name for f in e.fields for name in (f == "force" ? FORCE_DATASETS : (f,))]]
-
 """
     SurfaceExporter(problem, tag, fields; order, dir, ν=nothing, restart_time=nothing)
 
-Collective. Builds the nodes of `tag`, writes the file `<dir>/<tag>.h5`
-with the geometry (nodes, normals, tangents, owners) and empty, extendible
-datasets for `time` and `fields`. The field `"force"` needs the kinematic
-viscosity `ν`. When restarting from a checkpoint at `restart_time`, an
-existing file of the same nodes is continued instead: the steps after
-`restart_time` are dropped.
+Collective. Builds the nodes of `tag` and writes the geometry (nodes,
+normals, tangents, owners) to the folder `<dir>/<tag>`, where `write_step!`
+writes the `fields` of each step. The field `"force"` needs the kinematic
+viscosity `ν`. When restarting from a checkpoint at `restart_time`, the
+folder of the same nodes and fields is continued instead: the steps after
+`restart_time` are removed.
 """
 function SurfaceExporter(problem::FEProblem, tag::AbstractString, fields::AbstractVector; order::Int,
     dir::AbstractString, ν::Union{Nothing,Real}=nothing, restart_time::Union{Nothing,Float64}=nothing)
@@ -175,7 +175,7 @@ function SurfaceExporter(problem::FEProblem, tag::AbstractString, fields::Abstra
     n_Γ = -get_normal_vector(Γ) # from the body to the fluid
     t_Γ = rotation ∘ n_Γ
     force = "force" in fields ? WallForce(model, tag, order, ν) : nothing
-    exporter = SurfaceExporter(String(tag), collect(String, fields), joinpath(dir, "$tag.h5"), D, nnodes,
+    exporter = SurfaceExporter(String(tag), collect(String, fields), series_dir(dir, tag), D, nnodes,
         Γ, points, face_nodes, n_Γ, t_Γ, gather(own_gids), force, wall_span(Γ, D))
 
     # Geometry: coordinates, normals, tangents and owner of each node.
@@ -184,30 +184,21 @@ function SurfaceExporter(problem::FEProblem, tag::AbstractString, fields::Abstra
     tangents = gather_nodal(exporter, nodal_values(exporter, t_Γ, D), D)
     owners = gather_nodal(exporter, map((p, f) -> fill(Float64(p), count_nodes(f)), parts, face_nodes), 1)
     map_main(coords, normals, tangents, owners) do x, n, t, o
-        if restart_time !== nothing && isfile(exporter.file)
-            continue_surface_file(exporter, x, restart_time)
-        else
-            create_surface_file(exporter, x, n, t, vec(Int32.(o)), order)
+        check = f -> check_surface_geometry(exporter, f, x)
+        if start_series(exporter.dir, "Surface export of $tag", restart_time, check)
+            write_surface_geometry(exporter, x, n, t, vec(Int32.(o)), order)
         end
     end
     return exporter
 end
 
-# Keep the steps of an existing file up to `restart_time`, after checking
-# that it holds the same nodes and fields.
-function continue_surface_file(e::SurfaceExporter, coords, restart_time::Float64)
-    h5open(e.file, "r+") do f
-        read(f["nodes"]) == coords || error("$(e.file) does not hold the nodes of tag $(e.tag): move it away to restart")
-        datasets = time_datasets(e)
-        all(name -> haskey(f, name), datasets) || error("$(e.file) does not hold the fields $(e.fields): move it away to restart")
-        times = read(f["time"])
-        keep = count(t -> t <= restart_time + 1e-9 * max(1.0, abs(restart_time)), times)
-        for name in datasets
-            ds = f[name]
-            HDF5.set_extent_dims(ds, (size(ds)[1:end-1]..., keep))
-        end
-        @info "Surface export of $(e.tag): continuing $(e.file) after t = $restart_time ($keep steps kept)"
-    end
+# Throws unless the geometry file `f` of an earlier run holds the nodes
+# `coords` and the fields of `e`: its steps can then be continued.
+function check_surface_geometry(e::SurfaceExporter, f, coords)
+    read(f["nodes"]) == coords || error("$(e.dir) does not hold the nodes of tag $(e.tag): move it away to restart")
+    Set(split(HDF5.attrs(f)["fields"], ",")) == Set(e.fields) ||
+        error("$(e.dir) does not hold the fields $(e.fields): move it away to restart")
+    return nothing
 end
 
 count_nodes(face_nodes) = sum(length, face_nodes; init=0)
@@ -282,9 +273,8 @@ function gather_nodal(e::SurfaceExporter, values, ncomp::Int)
     end
 end
 
-function create_surface_file(e::SurfaceExporter, coords, normals, tangents, owners, order::Int)
-    N = e.nnodes
-    h5open(e.file, "w") do f
+function write_surface_geometry(e::SurfaceExporter, coords, normals, tangents, owners, order::Int)
+    write_h5_atomic(joinpath(e.dir, GEOMETRY_FILE)) do f
         f["nodes"] = coords
         f["normals"] = normals
         f["tangents"] = tangents
@@ -296,17 +286,6 @@ function create_surface_file(e::SurfaceExporter, coords, normals, tangents, owne
         attrs["fields"] = join(e.fields, ",")
         attrs["span"] = e.span
         e.force === nothing || (attrs["nu"] = e.force.ν)
-        create_dataset(f, "time", Float64, dataspace((0,); max_dims=(-1,)); chunk=(1024,))
-        for name in nodal_fields(e)
-            ncomp = field_components(name, e.D)
-            dims, max_dims, chunk = ncomp == 1 ? ((N, 0), (N, -1), (N, 1)) : ((ncomp, N, 0), (ncomp, N, -1), (ncomp, N, 1))
-            create_dataset(f, name, Float64, dataspace(dims; max_dims); chunk)
-        end
-        if e.force !== nothing
-            for name in FORCE_DATASETS
-                create_dataset(f, name, Float64, dataspace((e.D, 0); max_dims=(e.D, -1)); chunk=(e.D, 1024))
-            end
-        end
     end
 end
 
@@ -319,9 +298,10 @@ end
 """
     write_step!(e::SurfaceExporter, t, uh, ph)
 
-Collective. Appends the time `t` and the fields of `e` at time `t` to its
-file. Returns the pressure and viscous forces `(pressure, viscous)` when `e`
-exports the force (see [`wall_force`](@ref)), `nothing` otherwise.
+Collective. Writes the fields of `e` at time `t` to the file of the step,
+`<tag>_<t>.h5` in its folder. Returns the pressure and viscous forces
+`(pressure, viscous)` when `e` exports the force (see [`wall_force`](@ref)),
+`nothing` otherwise.
 """
 function write_step!(e::SurfaceExporter, t::Float64, uh, ph)
     names = nodal_fields(e)
@@ -331,24 +311,13 @@ function write_step!(e::SurfaceExporter, t::Float64, uh, ph)
     end
     force = e.force === nothing ? nothing : wall_force(e.force, uh, ph)
     map_main(e.gids, gathered...) do _, values...
-        h5open(e.file, "r+") do f
-            nt = length(f["time"]) + 1
-            HDF5.set_extent_dims(f["time"], (nt,))
-            f["time"][nt] = t
+        write_step_file(e.dir, e.tag, t) do f
             for (name, v) in zip(names, values)
-                ds = f[name]
-                if size(v, 1) == 1
-                    HDF5.set_extent_dims(ds, (e.nnodes, nt))
-                    ds[:, nt] = vec(v)
-                else
-                    HDF5.set_extent_dims(ds, (size(v, 1), e.nnodes, nt))
-                    ds[:, :, nt] = v
-                end
+                f[name] = size(v, 1) == 1 ? vec(v) : v
             end
             if force !== nothing
                 for (name, v) in zip(FORCE_DATASETS, force)
-                    HDF5.set_extent_dims(f[name], (e.D, nt))
-                    f[name][:, nt] = v
+                    f[name] = v
                 end
             end
         end
@@ -370,7 +339,7 @@ end
 
 Prepare the surface export of the tags `name_tags` of `ExportParameters`, in
 the format `surface_format`, and write the geometry of each tag. When the run
-restarts from a checkpoint at `restart_time`, the HDF5 files are continued.
+restarts from a checkpoint at `restart_time`, the HDF5 folders are continued.
 """
 function initialize_export_nodes(problem::FEProblem, simcase::SimulationCase; restart_time::Union{Nothing,Float64}=nothing)
     (; export_field, name_tags, fieldexport, surface_format, surface_dir) = export_params(simcase)
@@ -384,7 +353,7 @@ function initialize_export_nodes(problem::FEProblem, simcase::SimulationCase; re
         problem.surface_export = [SurfaceExporter(problem, tag, fields; order, dir=surface_dir, ν, restart_time)
                                   for (tag, fields) in zip(name_tags, fieldexport)]
         for e in problem.surface_export
-            @info "Surface export of $(e.tag): $(e.nnodes) nodes, fields $(e.fields), file $(e.file)"
+            @info "Surface export of $(e.tag): $(e.nnodes) nodes, fields $(e.fields), one file per step in $(e.dir)"
         end
     end
     return nothing

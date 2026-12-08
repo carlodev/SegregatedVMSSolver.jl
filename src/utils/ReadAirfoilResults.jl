@@ -5,6 +5,7 @@ using DataFrames
 using HDF5
 using NearestNeighbors
 using Statistics
+using ..ExportUtility: StepSeries, PackedSeries, is_step_series, geometry_file, read_step, read_steps, pack_steps
 
 export SurfaceData
 export field_names
@@ -15,6 +16,7 @@ export force_history
 export spanwise_lines
 export span_average
 export surface_to_csv
+export pack_steps
 
 export AirfoilSurface
 export airfoil_surface
@@ -40,7 +42,7 @@ export compute_PSD
 const SCALAR_FIELDS = ("ph", "friction")
 
 struct HDF5Source
-    file::String
+    series::Union{StepSeries,PackedSeries}
 end
 
 struct CSVSource
@@ -52,12 +54,20 @@ end
     SurfaceData(path; tag="airfoil")
 
 The surface export of one tag, written by the solver (see
-`ExportParameters`). `path` is either an HDF5 file `<tag>.h5`, or a folder
-holding `<tag>.h5` or the CSV files of the former format
-(`<tag>_nodes_0.0.csv`, `<tag>_ph_<t>.csv`, ...).
+`ExportParameters`). `path` is one of:
+
+- the folder of the tag, `<surface_dir>/<tag>`, with one HDF5 file per time
+  step, as the solver writes it;
+- an HDF5 file `<tag>.h5`: the folder packed by [`pack_steps`](@ref SegregatedVMSSolver.ExportUtility.pack_steps), or the
+  export of an earlier version;
+- a folder holding one of them (the folder `<tag>` first), or the CSV files
+  of the former format (`<tag>_nodes_0.0.csv`, `<tag>_ph_<t>.csv`, ...).
 
 The geometry is read at once; the fields are read on demand, one time step
-at a time, so long runs fit in memory:
+at a time, so long runs fit in memory. The steps are those written when
+`SurfaceData` is built: during a run, build it again to read the steps
+written since.
+
 
 - `s.nodes`, `s.normals`, `s.tangents`: 3 × N (z = 0 in 2D);
 - `s.times`: the exported times, `s.fields`: the exported fields;
@@ -79,10 +89,13 @@ struct SurfaceData
 end
 
 function SurfaceData(path::AbstractString; tag::AbstractString="airfoil")
-    isfile(path) && return read_hdf5_surface(path)
+    isfile(path) && return read_hdf5_surface(PackedSeries(path))
     isdir(path) || error("$path is neither a file nor a folder")
+    is_step_series(path) && return read_hdf5_surface(StepSeries(path))
+    folder = joinpath(path, tag)
+    is_step_series(folder) && return read_hdf5_surface(StepSeries(folder))
     h5 = joinpath(path, "$tag.h5")
-    isfile(h5) && return read_hdf5_surface(h5)
+    isfile(h5) && return read_hdf5_surface(PackedSeries(h5))
     return read_csv_surface(path, tag)
 end
 
@@ -97,15 +110,15 @@ pad3(m::AbstractMatrix) = size(m, 1) == 3 ? Matrix{Float64}(m) : vcat(m, zeros(3
 # missing, and the extent is then one spanwise spacing short.
 nodes_span(nodes::AbstractMatrix, D::Int) = D == 2 ? 1.0 : -(reverse(extrema(@view nodes[3, :]))...)
 
-function read_hdf5_surface(file::AbstractString)
-    h5open(file) do f
+function read_hdf5_surface(series::Union{StepSeries,PackedSeries})
+    h5open(geometry_file(series)) do f
         a = HDF5.attributes(f)
         fields = filter(!isempty, split(read(a["fields"]), ","))
         D = read(a["dimension"])
         nodes = pad3(read(f["nodes"]))
         span = haskey(a, "span") ? read(a["span"]) : nodes_span(nodes, D)
         SurfaceData(read(a["tag"]), D, nodes, pad3(read(f["normals"])), pad3(read(f["tangents"])),
-            read(f["time"]), String.(fields), span, HDF5Source(abspath(file)))
+            series.times, String.(fields), span, HDF5Source(series))
     end
 end
 
@@ -177,10 +190,9 @@ function read_field(s::SurfaceData, name::AbstractString, k::Integer)
 end
 
 function read_field(src::HDF5Source, s::SurfaceData, name, k)
-    h5open(src.file) do f
-        name == "force" && return pad3(hcat(f["force_pressure"][:, k], f["force_viscous"][:, k]))
-        name in SCALAR_FIELDS ? f[name][:, k] : pad3(f[name][:, :, k])
-    end
+    name == "force" && return pad3(hcat(read_step(src.series, "force_pressure", k), read_step(src.series, "force_viscous", k)))
+    v = read_step(src.series, name, k)
+    return name in SCALAR_FIELDS ? v : pad3(v)
 end
 
 function read_field(src::CSVSource, s::SurfaceData, name, k)
@@ -222,9 +234,8 @@ function force_history(s::SurfaceData; steps=eachindex(s.times))
     "force" in s.fields || throw(ArgumentError("the force is not exported for $(s.tag): " *
                                                "export it with ExportParameters(fieldexport=[[..., \"force\"]])"))
     k = collect(steps)
-    pressure, viscous = h5open(s.source.file) do f
-        pad3(read(f["force_pressure"])[:, k]), pad3(read(f["force_viscous"])[:, k])
-    end
+    series = s.source.series
+    pressure, viscous = pad3(read_steps(series, "force_pressure", k)), pad3(read_steps(series, "force_viscous", k))
     return (; time=s.times[k], pressure, viscous)
 end
 

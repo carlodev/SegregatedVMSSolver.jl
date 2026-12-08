@@ -195,25 +195,30 @@ It is computed with the quadrature of the finite element fields on the faces (th
 
 The nodes are those of a Lagrangian space of the order of the solver on the tagged faces: the vertices of the faces, plus their edge and face nodes for order 2. Each node is evaluated on one face; at the nodes shared by several faces, discontinuous fields (the normal and the friction) are those of that face.
 
-By default (`surface_format=:hdf5`) each tag is written to one HDF5 file, `<surface_dir>/<tag>.h5` (`surface_dir` is `"Results"` by default), extended at every time step:
+By default (`surface_format=:hdf5`) each tag is written to the folder `<surface_dir>/<tag>` (`surface_dir` is `"Results"` by default): its geometry in `geometry.h5`, and one HDF5 file per time step, `<tag>_<t>.h5`, with `t` the time of the step:
 
-| dataset | size | content |
-|---|---|---|
-| `nodes` | D × N | node coordinates |
-| `normals`, `tangents` | D × N | `n` and `t` at the nodes |
-| `owner` | N | process that owns the node |
-| `time` | T | times of the exported steps |
-| `ph`, `friction` | N × T | pressure and friction |
-| `uh` | D × N × T | velocity |
-| `force_pressure`, `force_viscous` | D × T | pressure and viscous force (field `"force"`) |
+| file | dataset | size | content |
+|---|---|---|---|
+| `geometry.h5` | `nodes` | D × N | node coordinates |
+| | `normals`, `tangents` | D × N | `n` and `t` at the nodes |
+| | `owner` | N | process that owns the node |
+| `<tag>_<t>.h5` | `ph`, `friction` | N | pressure and friction |
+| | `uh` | D × N | velocity |
+| | `force_pressure`, `force_viscous` | D | pressure and viscous force (field `"force"`) |
 
-The attributes `tag`, `dimension`, `order` and `fields` describe the file; `span` is the extent of the faces along z in 3D (1 in 2D), and with the force, `nu` is the kinematic viscosity. It can be read with [`SurfaceData`](@ref SegregatedVMSSolver.ReadAirfoilResults.SurfaceData) (see [Post Processing](@ref)), with `HDF5.jl`, or with any HDF5 tool (for example `h5py`, where the dimensions appear in reverse order).
+The attributes of `geometry.h5`, `tag`, `dimension`, `order` and `fields`, describe the export; `span` is the extent of the faces along z in 3D (1 in 2D), and with the force, `nu` is the kinematic viscosity. Each step file has the attribute `time`. Read the folder with [`SurfaceData`](@ref SegregatedVMSSolver.ReadAirfoilResults.SurfaceData) (see [Post Processing](@ref)), with `HDF5.jl`, or with any HDF5 tool (for example `h5py`, where the dimensions appear in reverse order).
+
+The files can be read while the simulation runs. Each one is written under a temporary name, `<file>.tmp`, then renamed: a reader sees only complete files, which do not change afterwards. A run stopped while it writes loses that step only. A single file extended at every step, as in earlier versions, could be read half-written ("File has been truncated"), and a run stopped while writing it could leave the whole history unreadable.
+
+A run makes one file per exported step, for example 7500 files for 7500 steps. [`pack_steps`](@ref SegregatedVMSSolver.ExportUtility.pack_steps) writes a folder to one file, `pack_steps("Results/airfoil")` → `Results/airfoil.h5`, with the steps along a last dimension (`ph` N × T, `uh` D × N × T, `force_pressure` D × T) and a dataset `time`. This is the layout of earlier versions, and `SurfaceData` reads it as it reads the folder. Pack a finished run to archive it, or on a file system with a quota on the number of files.
+
+A new run (not a restart) removes the step files of an earlier run in the folder.
 
 `surface_format=:csv` writes the former format instead: in `surface_dir`, the files `<tag>_nodes_0.0.csv`, `<tag>_n_Γ_0.0.csv`, `<tag>_t_Γ_0.0.csv`, and one file `<tag>_<field>_<t>.csv` per field and time step, with the vertices of the faces only. It has no force: `"force"` needs `surface_format=:hdf5`.
 
 #### Profile lines
 
-`profiles` samples the velocity (and the pressure) during the run on lines normal to the chord of an airfoil, for boundary-layer and wake profiles. Each [`ProfileLines`](@ref SegregatedVMSSolver.ExportUtility.ProfileLines) is written to `<surface_dir>/<name>.h5`:
+`profiles` samples the velocity (and the pressure) during the run on lines normal to the chord of an airfoil, for boundary-layer and wake profiles. Each [`ProfileLines`](@ref SegregatedVMSSolver.ExportUtility.ProfileLines) is written to the folder `<surface_dir>/<name>`, as the surface export: the geometry in `geometry.h5`, one file `<name>_<t>.h5` per sample:
 
 ```julia
 α = 4.0 # angle of attack of the airfoil in the mesh, degrees
@@ -224,10 +229,10 @@ exportp = ExportParameters(name_tags=["airfoil"], fieldexport=[["ph", "friction"
 
 Positions are in the chord frame: `x/c` along the chord from `leading_edge`, `y/c` normal to it, positive on the upper side. At each station `xc` (and, in 3D, at each `z`, by default the spanwise planes of the wall nodes), a top line goes from the upper wall up to `y_top` and a bottom line from the lower wall down to `y_bottom` (`nothing` leaves a side out). The walls are where the line crosses the faces of the tag `tag` (`"airfoil"`) of the mesh. In the wake and upstream, where a line crosses no wall, both lines start on the chord line, `y/c = 0`. The points cluster at the start of each line: the spacing grows by `stretching` from one point to the next. The values are those of the FE fields at the points, sampled every `every` time steps. The run stops if `y_top` or `y_bottom` is inside the airfoil at a station.
 
-Read the files with [`ProfileData`](@ref SegregatedVMSSolver.ExportUtility.ProfileData); [`profile_statistics`](@ref SegregatedVMSSolver.ExportUtility.profile_statistics) gives the mean velocity and the Reynolds stresses in the chord frame, and [`line_profile`](@ref SegregatedVMSSolver.ExportUtility.line_profile) one line, or its average over z:
+Read the folder, also during the run, or the file of [`pack_steps`](@ref SegregatedVMSSolver.ExportUtility.pack_steps), with [`ProfileData`](@ref SegregatedVMSSolver.ExportUtility.ProfileData); [`profile_statistics`](@ref SegregatedVMSSolver.ExportUtility.profile_statistics) gives the mean velocity and the Reynolds stresses in the chord frame, and [`line_profile`](@ref SegregatedVMSSolver.ExportUtility.line_profile) one line, or its average over z:
 
 ```julia
-d = ProfileData("Results/suction.h5")
+d = ProfileData("Results/suction")
 st = profile_statistics(d; from=5.0)            # samples with t ≥ 5
 p = line_profile(d, st.mean, 0.6; side=:top)   # x/c = 0.6, averaged over z
 # p.distance: distance from the wall (chords), p.values[1, :]: velocity along the chord

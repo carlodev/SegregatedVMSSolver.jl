@@ -37,6 +37,7 @@ end
 @publish ExportUtility profile_statistics
 @publish ExportUtility line_profile
 @publish ExportUtility read_profile_field
+@publish ExportUtility pack_steps
 @publish ParametersDef InitialParameters
 
 @publish SolveProblem SimulationDiverged

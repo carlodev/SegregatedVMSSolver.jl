@@ -9,7 +9,7 @@ using HDF5
 using SegregatedVMSSolver
 using SegregatedVMSSolver.ParametersDef: FEProblem
 using SegregatedVMSSolver.ExportUtility: ProfileExporter, write_profile_step!, chord_coordinates, chord_vectors,
-    geometry_map, reference_coordinates, outside_distance
+    geometry_map, reference_coordinates, outside_distance, pack_steps
 using SegregatedVMSSolver.ReadAirfoilResults: SurfaceData
 
 # A box in the chord frame, x/c ∈ (-0.5, 2), y/c ∈ (-1, 1) (and z ∈ (0, 0.5)),
@@ -68,7 +68,9 @@ function test_profile_lines(distribute, D, order)
     N = L * 7
     mktempdir() do dir
         problem, e, u, p = sample_lines(distribute, D == 2 ? (2, 2) : (2, 2, 1), D, order, dir, spec)
-        file = joinpath(dir, "lines.h5")
+        folder = joinpath(dir, "lines")
+        @test sort(readdir(folder)) == ["geometry.h5", "lines_0.1.h5", "lines_0.2.h5"]
+        file = pack_steps(folder) # the layout of the single-file export, checked below
         @test e.nlines == L && e.npoints == N && e.nmissing == 0
 
         h5open(file) do f
@@ -113,7 +115,7 @@ function test_profile_lines(distribute, D, order)
         # The same lines and values on one part.
         mktempdir() do dir1
             sample_lines(distribute, D == 2 ? (1, 1) : (1, 1, 1), D, order, dir1, spec)
-            h5open(joinpath(dir1, "lines.h5")) do f1
+            h5open(pack_steps(joinpath(dir1, "lines"))) do f1
                 h5open(file) do f
                     @test read(f1["nodes"]) == read(f["nodes"])
                     @test read(f1["uh"]) ≈ read(f["uh"]) atol = 1e-12
@@ -140,6 +142,10 @@ function test_profile_lines(distribute, D, order)
         @test st.stress[D == 2 ? 3 : 4, :] ≈ 0.5 .* u1[1, :] .* u1[2, :]
         @test st.p_mean ≈ 1.5 .* read_profile_field(d, "ph", 1)
         @test profile_statistics(d; from=0.15).nsamples == 1
+        # The folder reads as the packed file.
+        df = ProfileData(folder)
+        @test df.times == d.times && df.nodes == d.nodes && df.xc == d.xc
+        @test profile_statistics(df).mean == st.mean && profile_statistics(df).stress == st.stress
 
         # One line, or the average over z (the fields are linear in z: the
         # average over z = 0, 0.25, 0.5 is the line at z = 0.25).
@@ -153,10 +159,12 @@ function test_profile_lines(distribute, D, order)
         # The file reads as a SurfaceData too.
         s = SurfaceData(file)
         @test s.fields == ["uh", "ph"] && size(s.nodes, 2) == N
+        @test SurfaceData(folder).times == s.times
 
         # Restart from t = 0.1: the later samples are dropped.
         ProfileExporter(problem, spec; dir, restart_time=0.1)
-        h5open(file) do f
+        @test ProfileData(folder).times == [0.1]
+        h5open(pack_steps(folder)) do f
             @test read(f["time"]) == [0.1]
             @test size(f["uh"]) == (D, N, 1) && size(f["ph"]) == (N, 1)
         end
@@ -167,7 +175,7 @@ function test_profile_lines(distribute, D, order)
         e = ProfileExporter(problem, out; dir)
         @test e.nlines == 2 && e.nmissing == 5
         write_profile_step!(e, 0.1, interpolate(u, FESpace(problem.model, ReferenceFE(lagrangian, VectorValue{D,Float64}, order))), nothing)
-        h5open(joinpath(dir, "out.h5")) do f
+        h5open(pack_steps(joinpath(dir, "out"))) do f
             @test read(f["found"]) == [ones(Int8, 5); zeros(Int8, 5)]
             uh = read(f["uh"])
             @test all(isfinite, uh[:, 1:5, 1]) && all(isnan, uh[:, 6:10, 1])

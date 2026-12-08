@@ -4,16 +4,16 @@
 # point for its spectrum.
 #
 # Run it in the folder where the simulation ran: examples/2D/Airfoil2D.jl and
-# examples/3D/Airfoil3D.jl write Results/body.h5 and Results/wake.h5. In 3D the
+# examples/3D/Airfoil3D.jl write the folders Results/body and Results/wake (one
+# file per sample: this script also runs during the simulation). In 3D the
 # profiles are averaged over the spanwise positions of the lines. See "Profile
 # lines" in the documentation of ExportParameters.
 
 using SegregatedVMSSolver
-using HDF5
 using Printf
 
-body = ProfileData("Results/body.h5")
-wake = ProfileData("Results/wake.h5")
+body = ProfileData("Results/body")
+wake = ProfileData("Results/wake")
 println(body)
 println(wake)
 
@@ -58,10 +58,10 @@ for xc in unique(wake.xc)
 end
 
 # Time series of the 10th point of the top line at x/c = 0.7, at every z of the
-# station (one point in 2D): uh[c, point, sample], components in the mesh frame.
+# station (one point in 2D): uh[c, point, sample], components in the chord frame.
 lines = findall(l -> body.side[l] == 1 && isapprox(body.xc[l], 0.7; atol=1e-9), eachindex(body.xc))
 points = [(l - 1) * body.npoints + 10 for l in lines]
-U = h5open(f -> stack([f["uh"][:, p, :] for p in points]; dims=2), body.file) # D × length(points) × samples
+U = stack([read_profile_field(body, "uh", k)[:, points] for k in eachindex(body.times)]) # D × length(points) × samples
 println("\nx/c = 0.7, y/c = $(round(body.y[points[1]]; digits=5)): $(size(U, 3)) samples at $(length(points)) spanwise positions")
 
 # Spectrum of the turbulent kinetic energy at that point, averaged over z

@@ -1,6 +1,7 @@
 # Profile lines: the velocity (and the pressure) sampled during the run on
 # lines normal to the chord of an airfoil, written by the main part to one
-# HDF5 file per set of lines, `<surface_dir>/<name>.h5`.
+# folder per set of lines, `<surface_dir>/<name>/`, with one HDF5 file per
+# sample (see StepFiles.jl).
 #
 # The lines are defined in the chord frame of `chord_frame` (ReadAirfoilResults):
 # x/c along the chord from the leading edge, y/c normal to it, positive on the
@@ -62,7 +63,8 @@ const PROFILE_REF_TOL = 1e-6
 
 Lines normal to the chord of an airfoil on which the solver samples the fields
 during the run, given to `ExportParameters(profiles=[...])`. Each set of lines
-is written to `<surface_dir>/<name>.h5`; read it with [`ProfileData`](@ref).
+is written to the folder `<surface_dir>/<name>`, one file per sample; read it
+with [`ProfileData`](@ref).
 
 Positions are in the chord frame (as `chord_frame`): `x/c` along the chord
 from `leading_edge`, `y/c` normal to it, positive on the upper side.
@@ -468,11 +470,12 @@ end
     ProfileExporter
 
 The profile lines of a [`ProfileLines`](@ref), built once by
-`initialize_profiles`; `write_profile_step!` appends one sample to its file.
+`initialize_profiles`; `write_profile_step!` writes the file of one sample to
+its folder.
 """
 struct ProfileExporter{Tc,Tx,Tp,Tg}
     spec::ProfileLines
-    file::String
+    dir::String     # folder of the series, <surface_dir>/<name>
     D::Int
     npoints::Int    # number of points of all lines
     nlines::Int
@@ -486,11 +489,11 @@ end
 """
     ProfileExporter(problem, spec::ProfileLines; dir, restart_time=nothing)
 
-Collective. Builds the lines of `spec`, locates their points and writes the
-file `<dir>/<spec.name>.h5` with the geometry and empty, extendible datasets
-for the time and the fields. When restarting from a checkpoint at
-`restart_time`, an existing file of the same points is continued instead: the
-samples after `restart_time` are dropped.
+Collective. Builds the lines of `spec`, locates their points and writes their
+geometry to the folder `<dir>/<spec.name>`, where `write_profile_step!`
+writes the samples. When restarting from a checkpoint at `restart_time`, the
+folder of the same points and fields is continued instead: the samples after
+`restart_time` are removed.
 """
 function ProfileExporter(problem::FEProblem, spec::ProfileLines; dir::AbstractString,
     restart_time::Union{Nothing,Float64}=nothing)
@@ -501,23 +504,20 @@ function ProfileExporter(problem::FEProblem, spec::ProfileLines; dir::AbstractSt
     pts = line_points(spec, lines, D)
     cells, xi, pids, missing = locate_points(parts, model, pts.X)
     N = size(pts.X, 2)
-    e = ProfileExporter(spec, joinpath(dir, "$(spec.name).h5"), D, N, length(lines.xc), length(missing),
+    e = ProfileExporter(spec, series_dir(dir, spec.name), D, N, length(lines.xc), length(missing),
         cells, xi, pids, gather(pids))
 
     found = ones(Int8, N)
     found[missing] .= 0
     map_main(parts) do _
-        if restart_time !== nothing && isfile(e.file)
-            continue_profile_file(e, pts.X, restart_time)
-        else
-            create_profile_file(e, lines, pts, found)
-        end
+        check = f -> check_profile_geometry(e, f, pts.X)
+        start_series(e.dir, "Profile lines $(spec.name)", restart_time, check) && write_profile_geometry(e, lines, pts, found)
     end
 
     nwall = count(lines.wall)
     @info "Profile lines $(spec.name): $(e.nlines) lines ($nwall from the wall, $(e.nlines - nwall) from the chord line) " *
           "of $(spec.npoints) points, $(spec.fields) every $(spec.every) steps, " *
-          "$(round(N * sum(f -> f == "uh" ? D : 1, spec.fields) * 8 / 1024; digits=1)) KiB per sample, file $(e.file)"
+          "$(round(N * sum(f -> f == "uh" ? D : 1, spec.fields) * 8 / 1024; digits=1)) KiB per sample, one file per sample in $(e.dir)"
     if !isempty(missing)
         shown = join(["(x/c, y/c, z) = $(round.(chord_coordinates(spec, pts.X[:, p]); digits=5))" for p in first(missing, 5)], ", ")
         @warn "Profile lines $(spec.name): $(length(missing)) of $N points are outside the mesh (NaN in the file), e.g. $shown"
@@ -525,10 +525,9 @@ function ProfileExporter(problem::FEProblem, spec::ProfileLines; dir::AbstractSt
     return e
 end
 
-function create_profile_file(e::ProfileExporter, lines, pts, found)
+function write_profile_geometry(e::ProfileExporter, lines, pts, found)
     (; spec, D) = e
-    N = e.npoints
-    h5open(e.file, "w") do f
+    write_h5_atomic(joinpath(e.dir, GEOMETRY_FILE)) do f
         f["nodes"] = pts.X
         f["normals"] = pts.normals
         f["tangents"] = pts.tangents
@@ -554,28 +553,16 @@ function create_profile_file(e::ProfileExporter, lines, pts, found)
         attrs["y_top"] = something(spec.y_top, NaN)
         attrs["y_bottom"] = something(spec.y_bottom, NaN)
         attrs["every"] = spec.every
-        create_dataset(f, "time", Float64, dataspace((0,); max_dims=(-1,)); chunk=(1024,))
-        for name in spec.fields
-            dims, max_dims, chunk = name == "uh" ? ((D, N, 0), (D, N, -1), (D, N, 1)) : ((N, 0), (N, -1), (N, 1))
-            create_dataset(f, name, Float64, dataspace(dims; max_dims); chunk)
-        end
     end
 end
 
-# Keep the samples of an existing file up to `restart_time`, after checking
-# that it holds the same points and fields.
-function continue_profile_file(e::ProfileExporter, X, restart_time::Float64)
-    h5open(e.file, "r+") do f
-        read(f["nodes"]) == X || error("$(e.file) does not hold the points of the profile lines $(e.spec.name): move it away to restart")
-        datasets = ["time"; e.spec.fields]
-        all(name -> haskey(f, name), datasets) || error("$(e.file) does not hold the fields $(e.spec.fields): move it away to restart")
-        keep = count(t -> t <= restart_time + 1e-9 * max(1.0, abs(restart_time)), read(f["time"]))
-        for name in datasets
-            ds = f[name]
-            HDF5.set_extent_dims(ds, (size(ds)[1:end-1]..., keep))
-        end
-        @info "Profile lines $(e.spec.name): continuing $(e.file) after t = $restart_time ($keep samples kept)"
-    end
+# Throws unless the geometry file `f` of an earlier run holds the points `X`
+# and the fields of `e`: its samples can then be continued.
+function check_profile_geometry(e::ProfileExporter, f, X)
+    read(f["nodes"]) == X || error("$(e.dir) does not hold the points of the profile lines $(e.spec.name): move it away to restart")
+    Set(split(HDF5.attrs(f)["fields"], ",")) == Set(e.spec.fields) ||
+        error("$(e.dir) does not hold the fields $(e.spec.fields): move it away to restart")
+    return nothing
 end
 
 # Cell-wise data of an FE function in the reference domain.
@@ -604,7 +591,8 @@ end
 """
     write_profile_step!(e::ProfileExporter, t, uh, ph)
 
-Collective. Appends the time `t` and the fields of `e` at time `t` to its file.
+Collective. Writes the fields of `e` at time `t` to the file of the sample,
+`<name>_<t>.h5` in its folder.
 """
 function write_profile_step!(e::ProfileExporter, t::Float64, uh, ph)
     names = e.spec.fields
@@ -620,19 +608,9 @@ function write_profile_step!(e::ProfileExporter, t::Float64, uh, ph)
         end
     end
     map_main(e.gids, gathered...) do _, values...
-        h5open(e.file, "r+") do f
-            nt = length(f["time"]) + 1
-            HDF5.set_extent_dims(f["time"], (nt,))
-            f["time"][nt] = t
+        write_step_file(e.dir, e.spec.name, t) do f
             for (name, v) in zip(names, values)
-                ds = f[name]
-                if name == "uh"
-                    HDF5.set_extent_dims(ds, (e.D, e.npoints, nt))
-                    ds[:, :, nt] = v
-                else
-                    HDF5.set_extent_dims(ds, (e.npoints, nt))
-                    ds[:, nt] = vec(v)
-                end
+                f[name] = name == "uh" ? v : vec(v)
             end
         end
     end
@@ -643,8 +621,8 @@ end
     initialize_profiles(problem, simcase; restart_time=nothing)
 
 Collective. Builds the profile lines of `ExportParameters(profiles=...)`, one
-file `<surface_dir>/<name>.h5` per [`ProfileLines`](@ref). When the run
-restarts from a checkpoint at `restart_time`, the files are continued.
+folder `<surface_dir>/<name>` per [`ProfileLines`](@ref). When the run
+restarts from a checkpoint at `restart_time`, the folders are continued.
 """
 function initialize_profiles(problem::FEProblem, simcase::SimulationCase; restart_time::Union{Nothing,Float64}=nothing)
     (; profiles, surface_dir, name_tags, export_field) = export_params(simcase)
@@ -662,8 +640,8 @@ end
 """
     export_profiles(problem, ntime, t, uh, ph)
 
-Collective. Appends the sample of time step `ntime`, time `t`, to the files of
-the profile lines that sample at this step.
+Collective. Writes the sample of time step `ntime`, time `t`, of the profile
+lines that sample at this step.
 """
 function export_profiles(problem::FEProblem, ntime::Int, t::Float64, uh, ph)
     problem.profile_export === nothing && return nothing
@@ -677,10 +655,12 @@ end
 # Reading
 
 """
-    ProfileData(file)
+    ProfileData(path)
 
-The profile lines written by the solver (see [`ProfileLines`](@ref)). The
-geometry is read at once, the samples on demand:
+The profile lines written by the solver (see [`ProfileLines`](@ref)): `path`
+is their folder `<surface_dir>/<name>`, one file per sample, or a file of
+[`pack_steps`](@ref) (or of an earlier version). The geometry is read at once,
+the samples on demand:
 
 - `d.nodes`: coordinates of the points (D × N); `d.y`: their y/c;
   `d.distance`: their distance from the start of their line, in chords;
@@ -689,11 +669,15 @@ geometry is read at once, the samples on demand:
   the wall, or on the chord line), `d.y0` (y/c of its start);
 - `d.times`: the times of the samples.
 
+The samples are those written when `ProfileData` is built: during a run,
+build it again to read the samples written since.
+
 See [`profile_statistics`](@ref), [`line_profile`](@ref) and
 [`read_profile_field`](@ref).
 """
 struct ProfileData
-    file::String
+    path::String    # folder of the samples, or file
+    series::Union{StepSeries,PackedSeries}
     name::String
     D::Int
     α::Float64
@@ -713,13 +697,14 @@ struct ProfileData
     times::Vector{Float64}
 end
 
-function ProfileData(file::AbstractString)
-    h5open(file) do f
+function ProfileData(path::AbstractString)
+    series = open_series(path)
+    h5open(geometry_file(series)) do f
         a = HDF5.attributes(f)
-        ProfileData(abspath(file), read(a["tag"]), read(a["dimension"]), read(a["alpha"]), read(a["chord"]),
+        ProfileData(series_path(series), series, read(a["tag"]), read(a["dimension"]), read(a["alpha"]), read(a["chord"]),
             String.(split(read(a["fields"]), ",")), read(a["npoints"]), read(f["nodes"]), read(f["y"]),
             read(f["distance"]), read(f["line"]), read(f["found"]) .== 1, read(f["line_xc"]), read(f["line_z"]),
-            read(f["line_side"]), read(f["line_wall"]) .== 1, read(f["line_y0"]), read(f["time"]))
+            read(f["line_side"]), read(f["line_wall"]) .== 1, read(f["line_y0"]), series.times)
     end
 end
 
@@ -743,10 +728,9 @@ Field `name` at the sample `k`: the velocity in the chord frame (along the
 chord, normal to it, w), D × N; or the pressure, a vector of N.
 """
 function read_profile_field(d::ProfileData, name::AbstractString, k::Integer)
-    name in d.fields || throw(ArgumentError("$(d.file) does not hold the field $name"))
-    h5open(d.file) do f
-        name == "uh" ? chord_components(f["uh"][:, :, k], d.α) : f["ph"][:, k]
-    end
+    name in d.fields || throw(ArgumentError("$(d.path) does not hold the field $name"))
+    v = read_step(d.series, name, k)
+    return name == "uh" ? chord_components(v, d.α) : v
 end
 
 """
@@ -774,18 +758,16 @@ function profile_statistics(d::ProfileData; from::Real=-Inf, to::Real=Inf)
     mean = has_u ? zeros(D, N) : nothing
     m2 = has_u ? zeros(length(pairs), N) : nothing
     p_mean = has_p ? zeros(N) : nothing
-    h5open(d.file) do f
-        for (n, k) in enumerate(steps)
-            if has_u
-                u = chord_components(f["uh"][:, :, k], d.α)
-                δ = u .- mean
-                mean .+= δ ./ n
-                for (r, (i, j)) in enumerate(pairs)
-                    @views m2[r, :] .+= δ[i, :] .* (u[j, :] .- mean[j, :])
-                end
+    for (n, k) in enumerate(steps)
+        if has_u
+            u = read_profile_field(d, "uh", k)
+            δ = u .- mean
+            mean .+= δ ./ n
+            for (r, (i, j)) in enumerate(pairs)
+                @views m2[r, :] .+= δ[i, :] .* (u[j, :] .- mean[j, :])
             end
-            has_p && (p_mean .+= (f["ph"][:, k] .- p_mean) ./ n)
         end
+        has_p && (p_mean .+= (read_profile_field(d, "ph", k) .- p_mean) ./ n)
     end
     stress = has_u ? m2 ./ max(length(steps) - 1, 1) : nothing
     return (; mean, stress, p_mean, components, nsamples=length(steps), times=d.times[steps])
@@ -805,7 +787,7 @@ the start of the line (in chords), and the values, one column per point.
 function line_profile(d::ProfileData, values::AbstractVecOrMat, xc::Real; side::Symbol=:top, z::Union{Nothing,Real}=nothing)
     side in (:top, :bottom) || throw(ArgumentError("side must be :top or :bottom, got $side"))
     lines = findall(==(side == :top ? 1 : -1), d.side)
-    isempty(lines) && throw(ArgumentError("$(d.file) has no $side lines"))
+    isempty(lines) && throw(ArgumentError("$(d.path) has no $side lines"))
     x0 = d.xc[lines[argmin(abs.(d.xc[lines] .- xc))]]
     lines = filter(l -> d.xc[l] == x0, lines)
     z === nothing || (lines = [lines[argmin(abs.(d.z[lines] .- z))]])

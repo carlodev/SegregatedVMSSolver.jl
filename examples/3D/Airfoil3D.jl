@@ -31,8 +31,8 @@ physicalp = PhysicalParameters(Re=Re)
 solverp = SolverParameters(M=25, Number_Skip_Expansion=1e5, petsc_options = petsc_options_cstm(), matrix_freq_update=5)
 
 # Profile lines, normal to the chord, sampled every 10 steps, at every spanwise
-# plane of the wall nodes (give z=[...] for fewer): Results/body.h5 and
-# Results/wake.h5, read by examples/PostProcessing/AirfoilProfiles.jl.
+# plane of the wall nodes (give z=[...] for fewer): the folders Results/body
+# and Results/wake, read by examples/PostProcessing/AirfoilProfiles.jl.
 α = 1.0 # angle of attack of the airfoil in the mesh, degrees
 profiles = [ProfileLines(name="body", xc=0.5:0.05:0.8, α=α, y_top=0.2, y_bottom=-0.2,
                 npoints=80, stretching=1.06, every=10),
@@ -40,7 +40,8 @@ profiles = [ProfileLines(name="body", xc=0.5:0.05:0.8, α=α, y_top=0.2, y_botto
                 npoints=61, stretching=1.0, every=10)]
 
 # Surface export of the airfoil wall, with the pressure and viscous force on
-# it: Results/airfoil.h5 (see examples/PostProcessing/AirfoilPostProcessing.jl).
+# it: the folder Results/airfoil, one file per step (see
+# examples/PostProcessing/AirfoilPostProcessing.jl).
 # On many processes, do not write the model and the initial conditions.
 exportp =ExportParameters(printinitial=false,printmodel=false,name_tags=["airfoil"], fieldexport=[["ph","friction","force"]],
     profiles=profiles)
