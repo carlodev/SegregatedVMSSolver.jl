@@ -2,7 +2,7 @@
 
 julia_version = "1.12.5"
 manifest_format = "2.0"
-project_hash = "a6c89ad6dc40112360f6b9a7a36a9b37d66321f3"
+project_hash = "af82cce8d5a7265c7a91eca72beff01f79d77090"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "f7304359109c768cf32dc5fa2d371565bb63b68a"
@@ -1191,7 +1191,7 @@ uuid = "7e506255-f358-4e82-b7e4-beb19740aa63"
 version = "1.6.0"
 
 [[deps.SegregatedVMSSolver]]
-deps = ["CSV", "DataFrames", "DelimitedFiles", "FillArrays", "Gridap", "GridapDistributed", "GridapGmsh", "GridapPETSc", "HDF5", "LinearAlgebra", "MPI", "NearestNeighbors", "Parameters", "PartitionedArrays", "Random", "SparseArrays", "Statistics", "SyntheticEddyMethod", "TimerOutputs"]
+deps = ["CSV", "DataFrames", "DelimitedFiles", "FillArrays", "Gridap", "GridapDistributed", "GridapGmsh", "GridapPETSc", "HDF5", "LinearAlgebra", "MPI", "NearestNeighbors", "Parameters", "PartitionedArrays", "Random", "Serialization", "SparseArrays", "Statistics", "SyntheticEddyMethod", "TimerOutputs"]
 path = "."
 uuid = "90220dfc-fac3-4908-b895-51c1a1f4cb85"
 version = "3.0.1"
@@ -1332,10 +1332,12 @@ uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
 version = "7.8.3+2"
 
 [[deps.SyntheticEddyMethod]]
-deps = ["DataFrames", "FFTW", "FileIO", "Interpolations", "LinearAlgebra", "Statistics", "Test", "XLSX"]
-git-tree-sha1 = "c8e1ddd628399b3e9dc4e8d4f66c32d8c50e9666"
+deps = ["FFTW", "Interpolations", "LinearAlgebra", "Random", "StaticArrays", "Tables", "XLSX"]
+git-tree-sha1 = "581550850ae2ffdaa67ae66f9453d17e5d428b55"
+repo-rev = "refactor"
+repo-url = "https://github.com/carlodev/SyntheticEddyMethod.jl"
 uuid = "57cf2c78-4fcb-4d27-9f1f-369b8b08b789"
-version = "0.4.4"
+version = "0.5.0"
 
 [[deps.TOML]]
 deps = ["Dates"]

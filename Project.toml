@@ -51,7 +51,13 @@ Random = "1.11.0"
 Serialization = "1.11.0"
 SparseArrays = "1.11.0"
 Statistics = "1.11.1"
+SyntheticEddyMethod = "0.5"
 TimerOutputs = "0.5.29"
+
+# SyntheticEddyMethod 0.5 is not registered yet: remove this entry once it is,
+# and before registering a new version of this package.
+[sources]
+SyntheticEddyMethod = {url = "https://github.com/carlodev/SyntheticEddyMethod.jl", rev = "refactor"}
 
 [extras]
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
