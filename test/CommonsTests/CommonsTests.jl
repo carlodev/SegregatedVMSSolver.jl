@@ -24,6 +24,7 @@ include("PressureNullSpaceTests.jl")
 include("PETScCopyTests.jl")
 include("ProfilingTests.jl")
 include("DivergenceTests.jl")
+include("InputChecksTests.jl")
 
 
 
@@ -62,6 +63,7 @@ function tests_common(backend)
   PETScCopyTests.main(distribute)
   ProfilingTests.main()
   DivergenceTests.main(distribute)
+  InputChecksTests.main()
 end #end do distribute
 
 end

@@ -196,13 +196,14 @@ fe_order(simcase::SimulationCase) = simcase.sprob.method.order
 Velocity fluctuation of the synthetic eddies at the point `x` and time `t`,
 zero away from the boundary where the eddies enter (`on_sem_boundary`). The
 eddies cross the plane x = 0 of the virtual box: the fluctuation depends on
-the y and z of the point only. The first call at a later `t` convects the
+the y and z of the point only. With `turbulencep.DFSEM`, the divergence-free
+SEM. The first call at a later `t` convects the
 eddies, unless `convect_inflow_eddies!` did; the virtual box keeps the time.
 The evaluations and the time spent go to `turbulencep.counters`, see
 `SEMCounters`.
 """
 function compute_fluctuation(x::VectorValue{D}, t, turbulencep::TurbulenceParameters, u_in_mag) where D
-    (; Domain, Eddies, Vboxinfo, Re_stress, counters) = turbulencep
+    (; Domain, Eddies, Vboxinfo, Re_stress, counters, DFSEM) = turbulencep
     on_sem_boundary(x, Domain) || return zero(x)
     counters.inlet_points += 1
 
@@ -214,7 +215,7 @@ function compute_fluctuation(x::VectorValue{D}, t, turbulencep::TurbulenceParame
     # compute_fluct adds the convective velocity to the x component; its result
     # is immutable (an SVector) from SyntheticEddyMethod 0.5.
     start = time_ns()
-    u = compute_fluct(xplane, t, Eddies, u_in_mag, Vboxinfo, Re_stress)
+    u = compute_fluct(xplane, t, Eddies, u_in_mag, Vboxinfo, Re_stress; DFSEM)
     counters.fluct_ns += Int(time_ns() - start)
     return VectorValue(ntuple(i -> i == 1 ? u[1] - u_in_mag : u[i], Val(D)))
 end

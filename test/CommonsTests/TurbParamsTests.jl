@@ -82,6 +82,27 @@ function main(distribute)
         @test u2 == VectorValue(sem(tp2, t, 0.1, 0.0)[1:2]...)
     end
 
+    @testset "DFSEM" begin
+        physicalp = PhysicalParameters(Re=1000)
+        vbox() = VirtualBox((-0.5, 0.5), (0.0, 0.2); σ=0.05)
+        tp_sem = TurbulenceParameters(0.05, vbox(), physicalp, PlaneInlet(x_inlet=-4.0))
+        tp_df = TurbulenceParameters(0.05, vbox(), physicalp, PlaneInlet(x_inlet=-4.0); DFSEM=true)
+        @test !tp_sem.DFSEM && tp_df.DFSEM
+        @test [e.xᵢ for e in tp_df.Eddies] == [e.xᵢ for e in tp_sem.Eddies] # same seed, same eddies
+
+        dfsem(tp, t, y, z) = compute_fluct([0.0, y, z], t, tp.Eddies, 1.0, tp.Vboxinfo, tp.Re_stress; DFSEM=true) .- [1.0, 0.0, 0.0]
+        u = [compute_fluctuation(VectorValue(-4.0, y, 0.1), t, tp_df, 1.0) for y in ys]
+        @test all(u[i] == VectorValue(dfsem(tp_df, t, ys[i], 0.1)...) for i in eachindex(ys))
+        @test any(norm(ui) > 0 for ui in u)
+        @test u != [compute_fluctuation(VectorValue(-4.0, y, 0.1), t, tp_sem, 1.0) for y in ys]
+        @test compute_fluctuation(VectorValue(-4.0, 3.0, 0.1), t, tp_df, 1.0) == zero3 # out of reach
+
+        # Spherical eddies only.
+        vb_aniso = VirtualBox([-0.5, 0.5], [0.0, 0.2], [0.1, 0.05, 0.05])
+        @test_throws ArgumentError TurbulenceParameters(0.05, vb_aniso, physicalp, PlaneInlet(x_inlet=-4.0); DFSEM=true)
+        @test TurbulenceParameters(0.05, vb_aniso, physicalp, PlaneInlet(x_inlet=-4.0)).DFSEM == false
+    end
+
     @testset "Eddy convection and counters" begin
         # The explicit convection moves the eddies as the lazy one of
         # compute_fluct: the same draws for the re-entering eddies (from the

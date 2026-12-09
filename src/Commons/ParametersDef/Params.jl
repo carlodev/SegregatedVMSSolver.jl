@@ -92,23 +92,32 @@ end
     TurbulenceInlet::Bool= (TI==0.0) ? false : true
     Domain::T=ArcInlet()
     counters::SEMCounters=SEMCounters()
+    DFSEM::Bool=false # divergence-free SEM (Poletto et al. 2013) instead of the classical SEM
 end
 
 
 """
-    TurbulenceParameters(TI, Vboxinfo, physicalp, Domain=ArcInlet(); seed=1234)
+    TurbulenceParameters(TI, Vboxinfo, physicalp, Domain=ArcInlet(); seed=1234, DFSEM=false)
 
 Synthetic-eddy inflow of turbulence intensity `TI`, with the eddies in the
 virtual box `Vboxinfo`, entering at the inlet of shape `Domain`: `ArcInlet`
 or `PlaneInlet`.
+
+`DFSEM = true` uses the divergence-free SEM of SyntheticEddyMethod (Poletto
+et al. 2013) instead of the classical SEM with the tent shape function: the
+inflow has no net flux through the inlet and no divergence. It needs
+spherical eddies, the same σ in x, y and z.
 """
-function TurbulenceParameters(TI::Float64, Vboxinfo::VirtualBox, physicalp::PhysicalParameters, Domain::TurbulenceDomain=ArcInlet(); seed = 1234)
-    @assert TI>0.0 "Turbulence Intensity Value must be >0.0" 
+function TurbulenceParameters(TI::Float64, Vboxinfo::VirtualBox, physicalp::PhysicalParameters, Domain::TurbulenceDomain=ArcInlet(); seed = 1234, DFSEM::Bool=false)
+    @assert TI>0.0 "Turbulence Intensity Value must be >0.0"
+    σ = Vboxinfo.σ
+    DFSEM && !(σ[1] == σ[2] == σ[3]) &&
+        throw(ArgumentError("DFSEM needs spherical eddies, the same σ in x, y and z; got σ = $(Tuple(σ))"))
     Random.seed!(seed)
     Re_stress, Eddies = initialize_eddies(physicalp.u_in_mag, TI, Vboxinfo)
-    @info "Eddies initialized - total eddies: $(length(Eddies))"
+    @info "Eddies initialized - total eddies: $(length(Eddies))" * (DFSEM ? " (DFSEM)" : "")
 
-    TurbulenceParameters(TI=TI, Re_stress=Re_stress, Eddies=Eddies,Vboxinfo=Vboxinfo,Domain=Domain)
+    TurbulenceParameters(TI=TI, Re_stress=Re_stress, Eddies=Eddies,Vboxinfo=Vboxinfo,Domain=Domain,DFSEM=DFSEM)
 end
 
 
@@ -156,7 +165,7 @@ function MeshParameters(rank_partition::Tuple, D::Int64; N::Int64,L::Float64)
 end
 
 function MeshParameters(rank_partition::Int64, D::Int64, meshinfo::GmshMeshParams)
-    rank_partition_t = (rank_partition,ones(D-1))
+    rank_partition_t = (rank_partition, ntuple(_ -> 1, D - 1)...)
     MeshParameters(rank_partition_t, D, meshinfo)
 end
 
