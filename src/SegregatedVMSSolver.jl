@@ -18,6 +18,7 @@ include(joinpath("Commons","MatrixCreation.jl"))
 
 
 include(joinpath("Commons","SolveProblem.jl"))
+include(joinpath("Commons","InputChecks.jl"))
 
 include("Main.jl")
 

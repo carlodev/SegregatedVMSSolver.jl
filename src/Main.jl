@@ -2,12 +2,11 @@ using MPI
 using SegregatedVMSSolver.ParametersDef
 using SegregatedVMSSolver.CreateProblem
 using SegregatedVMSSolver.SolveProblem
+using SegregatedVMSSolver.InputChecks
 using SegregatedVMSSolver.Profiling: record_memory!
 using PartitionedArrays, Gridap, GridapDistributed
 
 function solve(simcase::SimulationCase,backend::Function)
-    #check(simcase)
-
     backend() do distribute
         if backend == with_mpi
             comm = MPI.COMM_WORLD
@@ -16,7 +15,9 @@ function solve(simcase::SimulationCase,backend::Function)
               redirect_stderr(devnull)
               redirect_stdout(devnull)
             end
-           
+            check_inputs(simcase, comm)
+        else
+            check_inputs(simcase)
         end
 
         printstructure(simcase)

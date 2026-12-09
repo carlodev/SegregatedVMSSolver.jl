@@ -41,3 +41,5 @@ end
 @publish ParametersDef InitialParameters
 
 @publish SolveProblem SimulationDiverged
+@publish InputChecks check_inputs
+@publish InputChecks InvalidInputs
