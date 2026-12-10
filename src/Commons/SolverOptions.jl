@@ -53,9 +53,26 @@ function petsc_options(; vel_ksp="gmres", vel_pc="gamg", pres_ksp = "cg", pres_p
   -ksp_atol 0.0"
 end
 
+"""
+    petsc_options_airfoil()
+
+PETSc options for the airfoil cases. They need a PETSc built with hypre.
+
+- Velocity: GMRES(50), right-preconditioned, with additive Schwarz (overlap 1)
+  and ILU(0) on each block, rtol 1e-6.
+- Pressure: CG with hypre BoomerAMG (HMIS coarsening, ext+i interpolation,
+  strong threshold 0.5 for 3D), rtol 1e-4 on the unpreconditioned residual.
+- A solve that does not converge stops the run.
+"""
 function petsc_options_airfoil()
-  return "-vel_ksp_type gmres -vel_ksp_gmres_restart 300  -vel_ksp_rtol 1.e-6 -vel_pc_type hypre -vel_pc_hypre_type euclid -vel_ksp_converged_reason \
-        -pres_ksp_type cg -pres_pc_type gamg -pres_ksp_rtol 1.e-2 -pres_ksp_converged_reason -ksp_atol 0.0"
+  return " -vel_ksp_type gmres -vel_ksp_gmres_restart 50 -vel_ksp_pc_side right -vel_ksp_rtol 1.e-6 \
+  -vel_pc_type asm -vel_pc_asm_overlap 1 -vel_sub_pc_type ilu -vel_sub_pc_factor_levels 0 \
+  -vel_ksp_converged_reason -vel_ksp_error_if_not_converged true \
+  -pres_ksp_type cg -pres_ksp_norm_type unpreconditioned -pres_ksp_rtol 1.e-4 \
+  -pres_pc_type hypre -pres_pc_hypre_type boomeramg -pres_pc_hypre_boomeramg_strong_threshold 0.5 \
+  -pres_pc_hypre_boomeramg_coarsen_type HMIS -pres_pc_hypre_boomeramg_interp_type ext+i \
+  -pres_pc_hypre_boomeramg_P_max 4 -pres_pc_hypre_boomeramg_relax_type_all l1scaled-SOR/Jacobi \
+  -pres_ksp_converged_reason -pres_ksp_error_if_not_converged true"
 end
 
 
