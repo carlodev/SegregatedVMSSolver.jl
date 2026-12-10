@@ -11,6 +11,7 @@ using CSV, DelimitedFiles
 using DataFrames
 using HDF5
 using LinearAlgebra: det, inv, norm
+using Logging: Logging, AbstractLogger, current_logger, with_logger
 using NearestNeighbors: KDTree, inrange
 using Parameters
 using PartitionedArrays
