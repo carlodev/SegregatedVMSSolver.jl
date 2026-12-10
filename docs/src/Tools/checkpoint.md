@@ -68,7 +68,7 @@ SegregatedVMSSolver.SolveProblem.read_checkpoint_info("Checkpoint")   # (ntime =
 ## Restarting from a checkpoint
 
 ```julia
-intialp = InitialParameters(checkpoint="Checkpoint")
+initialp = InitialParameters(checkpoint="Checkpoint")
 ```
 
 Then build `SimulationParameters` and the case as usual. The run:
@@ -132,10 +132,10 @@ A simulation longer than the wall-time limit of a cluster can run as a chain of 
 checkpoint_dir = "Checkpoint"
 restart = isfile(joinpath(checkpoint_dir, "checkpoint.jls"))
 
-solverp = SolverParameters(M=25, Number_Skip_Expansion=1e5, petsc_options=petsc_options_cstm(), matrix_freq_update=5)
+solverp = SolverParameters(M=25, Number_Skip_Expansion=1e5, petsc_options=petsc_options_airfoil(), matrix_freq_update=5)
 exportp = ExportParameters(name_tags=["airfoil"], fieldexport=[["ph", "friction", "force"]],
     checkpoint_interval=2000, checkpoint_dir=checkpoint_dir)
-intialp = restart ? InitialParameters(checkpoint=checkpoint_dir) : InitialParameters(airfoil_restart_file)
+initialp = restart ? InitialParameters(checkpoint=checkpoint_dir) : InitialParameters(airfoil_restart_file)
 ```
 
 With slurm, submit the jobs so that each one starts when the previous one ends, for any reason (`afterany`, which includes the wall-time limit):

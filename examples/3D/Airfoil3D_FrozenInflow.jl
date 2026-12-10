@@ -34,10 +34,6 @@ C = 1.0   # the inlet is the plane x = -C, 1c in front of the airfoil
 Hz = 0.2  # span, z from 0 to Hz
 
 
-function petsc_options_cstm()
-      return "-vel_ksp_type gmres -vel_ksp_gmres_restart 500  -vel_ksp_rtol 1.e-8 -vel_pc_type gamg -vel_ksp_converged_reason \
-            -pres_ksp_type cg -pres_pc_type gamg -pres_ksp_rtol 1.e-4 -pres_ksp_converged_reason -ksp_atol 0.0"
-end
 
 
 t0 = 0.0
@@ -64,7 +60,8 @@ TI = 0.01
 Vboxinfo = VirtualBox((-0.5, 0.5), (0.0, Hz); σ=σ)
 turbulencep = TurbulenceParameters(TI, Vboxinfo, physicalp, PlaneInlet(x_inlet=-C))
 
-solverp = SolverParameters(M=25, Number_Skip_Expansion=1e5, petsc_options=petsc_options_cstm(), matrix_freq_update=5)
+# petsc_options_airfoil() needs a PETSc built with hypre (see the docs, SolverParameters).
+solverp = SolverParameters(M=25, Number_Skip_Expansion=1e5, petsc_options=petsc_options_airfoil(), matrix_freq_update=5)
 exportp = ExportParameters(printinitial=false, printmodel=false, name_tags=["airfoil"], fieldexport=[["ph","friction","force"]])
 
 

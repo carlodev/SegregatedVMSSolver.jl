@@ -16,7 +16,7 @@ export get_initial_conditions
 """
     boundary_layer_height(Re::Real, L::Float64)
 
-From Reynolds and characteristic dimension extimates the boundary layer height
+From Reynolds and characteristic dimension estimates the boundary layer height
 """
 function boundary_layer_height(Re::Real, L::Float64)
   if Re < 500e3

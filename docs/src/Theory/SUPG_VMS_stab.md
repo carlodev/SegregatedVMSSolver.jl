@@ -1,16 +1,14 @@
 # SUPG and VMS Stabilization
 
-
-
 ## Stabilized Equations
-Recalling the Galerkin Fromulation of the Navier-Stokes Equations:
+Recalling the Galerkin formulation of the Navier–Stokes equations:
 
 ``B^G  =   \int_\Omega \left ( R_m \cdot v \right )\;d\Omega + \int_\Omega \left ( R_c \cdot q \right )\;d\Omega``
 
 
-Using same-order interpolation elements for velocity and pressure (e.g. Q1/Q1)
+With the same interpolation order for velocity and pressure (e.g. Q1/Q1), this formulation is unstable (see [FEM](FEMTheory.md)), and stabilization terms are added.
 
-The SUPG (Streamline Upwind Petrov Galerkin) stabilzation term are:
+The SUPG (Streamline-Upwind Petrov–Galerkin) stabilization terms are:
 
 ``B^{SUPG}  =     \int_\Omega\bigg (\tau_m(u \cdot\nabla v +\nabla q)\cdot R_m \bigg )d\Omega+ \int_\Omega \tau_c (\nabla \cdot v)R_c \;d\Omega``
 
@@ -22,7 +20,7 @@ The extra terms added by the VMS:
 
 
 ## Stabilization Parameters
-The stabilization parameters `\tau_m` and `\tau_c` can be computed accordingly to a `ScalarFormulation()` or a `TensorFormulation()` and it can be specified in the code.
+The stabilization parameters ``\tau_m`` and ``\tau_c`` can be computed according to a `ScalarFormulation()` or a `TensorFormulation()`, chosen in `StabilizedProblem` (see [Simulation Parameters](../sim_params.md)).
 
 ### ScalarFormulation
 Typically used with the SUPG. 
@@ -32,13 +30,13 @@ Typically used with the SUPG.
 
 ``\tau_c = (u\cdot u)\tau_m``
 
-Where `h` is the element dimension. It is the square root of the area for 2D case, and the cubic root of the volume for 3D case.
+where ``h_e`` is the element size: the square root of the area in 2D, and the cube root of the volume in 3D.
 
 ### TensorFormulation
 Typically used with the VMS. 
 
-``\tau_m =\bigg( \dfrac{4}{\Delta t^2} + u\cdot GGu + C_I \nu^2 G:G \bigg)^{-1/2}``
+``\tau_m =\bigg( C_1 \dfrac{4}{\Delta t^2} + u\cdot G u + C_2 \nu^2 G:G \bigg)^{-1/2}``
 
-``\tau_c = (\tau_c g\cdot g)^{-1}``
+``\tau_c = (\tau_m \, g\cdot g)^{-1}``
 
-Where G is the inverse of the gradient of the map cell.
+where ``G = d\,d^T``, with ``d`` the inverse of the gradient of the cell map, ``g_i = \sum_j d_{ij}``, and ``C_1``, ``C_2`` are the coefficients `Ci` of `TensorFormulation` (4 and 36 by default) [Bazilevs2007](@cite).

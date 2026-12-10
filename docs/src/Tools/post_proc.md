@@ -2,7 +2,7 @@
 CurrentModule = SegregatedVMSSolver.ReadAirfoilResults
 ```
 
-# Post Processing
+# Post-Processing
 
 The module `ReadAirfoilResults` reads the surface export of a simulation (see the surface export in [User Parameters](@ref "ExportParameters")) and computes the usual quantities of an airfoil: pressure and friction coefficients on both sides, lift and drag coefficients, separation point, and, in a volume tag, velocity probes, turbulent kinetic energy and spectra.
 

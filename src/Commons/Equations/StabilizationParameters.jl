@@ -53,7 +53,7 @@ end
 """
     compute_d(trian::Gridap.Geometry.BodyFittedTriangulation, D::Int64) #trian == Ω
 
-The inverse of the cell-map-field. It is evaluted in the middle of the refernce domain.
+The inverse of the cell-map-field. It is evaluated in the middle of the reference domain.
 """
 function compute_d(trian::Gridap.Geometry.BodyFittedTriangulation, D::Int64) #trian == Ω
 

@@ -128,9 +128,9 @@ TI = 0.05
 Vboxinfo = VirtualBox((-1.0, 1.0), (0.0, σ / 2); σ=σ)
 turbulencep = TurbulenceParameters(TI, Vboxinfo, physicalp, PlaneInlet(x_inlet=0.0))
 
-# The inflow reaches the right-hand sides at the matrix updates only (ROADMAP,
-# Phase 3, item 10): matrix_freq_update=1 gives the eddies at every step. An
-# eddy crosses the inlet in 2σ/|u_in| = 0.4, 20 steps.
+# The inflow reaches the right-hand sides at the matrix updates only:
+# matrix_freq_update=1 gives the eddies at every step. An eddy crosses the
+# inlet in 2σ/|u_in| = 0.4, 20 steps.
 solverp = SolverParameters(M=5, Number_Skip_Expansion=10^5, matrix_freq_update=1, petsc_options=solver_options)
 # The .vtu fields every 10 steps (0.2 time units) in Results_vtu.
 exportp = ExportParameters(printinitial=true, printmodel=true, vtu_interval=1)

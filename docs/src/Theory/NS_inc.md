@@ -1,5 +1,5 @@
-# The Incompressible Unsteady Navier-Stokes Equations
-The package ´SegregatedVMSSolver´ solves the unsteady incompressible Navier-Stokes. The conservation equations takes the following form:
+# The Incompressible Unsteady Navier–Stokes Equations
+The package `SegregatedVMSSolver` solves the unsteady incompressible Navier–Stokes equations. The conservation equations take the following form:
 
 Mass Conservation
 
@@ -7,7 +7,7 @@ Mass Conservation
 
 Momentum Conservation
 
-``R_m = \frac{\partial u}{\partial t} + u\cdot\nabla(u) +\nabla(p) -\nu \Delta(u) = f``
+``R_m = \frac{\partial u}{\partial t} + u\cdot\nabla(u) +\nabla(p) -\nu \Delta(u) - f = 0``
 
 
 Where:

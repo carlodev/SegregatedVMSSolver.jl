@@ -6,13 +6,8 @@ The Physical Parameters are defined in `src/Commons/ParametersDef/Params.jl`, wh
 ### TimeParameters
 ```julia
 using SegregatedVMSSolver
-using PartitionedArrays,MPI
-using SegregatedVMSSolver.ParametersDef
-t0 = 0.0
-dt = 0.1
-tF = 10.0
 
-timep = TimeParameters(t0,dt,tF)
+timep = TimeParameters(t0=0.0, dt=0.1, tF=10.0)
 ```
 The user can also specify a `time_window::Tuple{Float64,Float64}` where to compute the average flow-field.
 The user can specify a `t_endramp`, the boundary-velocity is then increased from 0.0 at `t0` up to the target value at `t_endramp`, it increases stability. `ramp_type` sets the shape of the ramp, as a function of `s = (t - t0)/(t_endramp - t0)`:
@@ -20,15 +15,15 @@ The user can specify a `t_endramp`, the boundary-velocity is then increased from
 - `:sin`: `(1 - cos(πs))/2`. Its slope is zero at both ends, so the acceleration of the inflow does not jump at `t0` and at `t_endramp`.
 
 ```julia
-TimeParameters(t0=t0,dt=dt,tF=tF, t_endramp=2.0, ramp_type=:sin, time_window=(5.0,10.0))
+timep = TimeParameters(t0=0.0, dt=0.1, tF=10.0, t_endramp=2.0, ramp_type=:sin, time_window=(5.0, 10.0))
 ```
 
 ### PhysicalParameters
 ```julia
 Re = 1000
-c= 1.0
-u_in = [1.0,0.0]
-physicalp = PhysicalParameters(Re=Re,c=c,u_in=u_in)
+c = 1.0
+u_in = [1.0, 0.0]
+physicalp = PhysicalParameters(Re=Re, c=c, u_in=u_in)
 ```
 The viscosity `ν` is computed automatically in this way
 
@@ -38,14 +33,15 @@ physicalp.ν
 
 In case of 3D simulation, the initial velocity should be a 3-elements vector.
 ```julia
-u_in = [1.0,0.0,0.0]
+u_in = [1.0, 0.0, 0.0]
 ```
 
 ### TurbulenceParameters
 A turbulent inflow made of synthetic eddies ([SyntheticEddyMethod.jl](https://github.com/carlodev/SyntheticEddyMethod.jl)) on the inlet of the `Airfoil`, `WindTunnel` and `Cylinder` cases:
 
 ```julia
-using SyntheticEddyMethod
+using SyntheticEddyMethod: VirtualBox
+using SegregatedVMSSolver.ParametersDef: PlaneInlet
 
 TI = 0.01   # turbulence intensity
 σ = 0.05    # size of the eddies
@@ -61,6 +57,7 @@ simparams = SimulationParameters(timep, physicalp, turbulencep, solverp, exportp
     - `PlaneInlet(x_inlet=..., tol=1e-6)`: the plane x = `x_inlet`, as in a box domain. The eddies enter at the nodes closer than `tol` to it.
 - The eddies are convected along x at `|u_in|`. Keep the free stream along x, normal to a plane inlet: for an angle of attack, rotate the body in the mesh.
 - `TurbulenceParameters(...; seed=1234)` sets the random eddies: the same seed gives the same inflow.
+- `TurbulenceParameters(...; DFSEM=true)` uses the divergence-free SEM (Poletto et al. 2013) instead of the classical SEM. The classical SEM is not divergence-free: its flux through the inlet fluctuates, and when the inlet and the far field both have Dirichlet velocities this flux leaves through the outlet, so the whole domain pulses. The DFSEM inflow has no net flux. It needs spherical eddies (one σ for x, y and z), and its integral scales differ: about 0.55σ for the streamwise velocity, against 0.75σ with the classical SEM's default shape.
 - The eddies grow with the inflow ramp, from 0 at `t0` to their full intensity at `t_endramp` (see [TimeParameters](@ref)).
 - The inflow reaches the solution at the matrix updates: the eddies change the solution every `matrix_freq_update` steps. `matrix_freq_update=1` brings them in at every step, at the cost of an assembly per step.
 - The mesh must resolve eddies of size `σ` from the inlet to the region of interest, or they are damped on the way.
@@ -87,11 +84,13 @@ In this example we are using the default parameters.
 It is possible to supply more detailed options, as reported in the file `src/Commons/SolverOptions.jl`.
 
 ```julia
+using SegregatedVMSSolver.SolverOptions: petsc_options
+
 options = petsc_options(vel_ksp="gmres", vel_pc="gamg")
 solverp = SolverParameters(petsc_options=options)
 ```
 
-The user can specify  `M` the maximum number of internal interations for each time-step and the interval to consider after updating the matrices `matrix_freq_update`.
+The user can specify `M`, the maximum number of inner iterations in each time step, and `matrix_freq_update`, the number of time steps between two updates of the matrices.
 
 ```julia
 solverp = SolverParameters(M=1, matrix_freq_update=10)
@@ -146,24 +145,43 @@ solverp = SolverParameters(max_diverging_steps=10)  # tolerate up to 10 consecut
 With MPI, every process stops at the same time step, process 0 prints the error and the job ends with an error code. The files written before (results, checkpoints) are kept.
 
 
-!!! info "Using HYPRE" 
-    For solving the `Airfoil` case, it is suggested to use the option `petsc_options_airfoil()` which requires the installation of `hypre` when installing PETSc
+#### Airfoil cases
+
+For the airfoil cases, use `petsc_options_airfoil()`:
+
+```julia
+using SegregatedVMSSolver.SolverOptions: petsc_options_airfoil
+
+solverp = SolverParameters(petsc_options=petsc_options_airfoil())
+```
+
+- **Velocity:** GMRES (restart 50, right-preconditioned) with additive Schwarz, overlap 1 and ILU(0) on each block, `rtol` 1e-6.
+- **Pressure:** CG with hypre's BoomerAMG (HMIS coarsening, ext+i interpolation, strong threshold 0.5), `rtol` 1e-4 on the unpreconditioned residual.
+- **Failed solves:** they stop the run (`-vel_ksp_error_if_not_converged true`, `-pres_ksp_error_if_not_converged true`).
+
+On the 3D SD7003 with a frozen inflow (Q1, a matrix update at every step), this was the fastest of the combinations tested. From 32 to 128 processes the time per step went down 3.2 times (81% efficiency), and the iterations per solve stayed about the same: about 9 for the velocity and 7 for the pressure.
+
+- **GAMG:** it needed 75 iterations per pressure solve, and the pressure took about 5 times longer.
+- **MUMPS:** an exact factorization reused for the whole run needed 2 iterations per pressure solve, but its triangular solves stopped scaling at 128 processes.
+
+!!! info "Using HYPRE"
+    `petsc_options_airfoil()` needs a PETSc built with hypre. The PETSc of `PETSc_jll` has none. To use the PETSc of a cluster, set `JULIA_PETSC_LIBRARY` to its library and rebuild GridapPETSc (`Pkg.build("GridapPETSc")`). Without hypre, replace `-pres_pc_type hypre` and the `-pres_pc_hypre_*` options with `-pres_pc_type gamg`.
 
 
 ### MeshParameters
 For Cartesian cases (Lid-Driven and Taylor-Green)
 ```julia
 D = 2
-rank_partition = (2,2)
-meshp= MeshParameters(rank_partition,D; N=50,L=0.5)
+rank_partition = (2, 2)
+meshp = MeshParameters(rank_partition, D; N=50, L=0.5)
 ```
-The mesh information are supplied. `D` is the dimension of the problem - 2 or 3. In the example a sqare carthesian mesh is created, with 50 divisions on each side, extending from (-0.5,-0.5) up to (0.5,0.5). The rank_partition is a `Tuple`specifing how to split the domainin the different directions. In this case 4 processors are necessary. 
+`D` is the dimension of the problem, 2 or 3. In the example a square Cartesian mesh is created, with 50 divisions on each side, extending from (-0.5,-0.5) up to (0.5,0.5). `rank_partition` is a `Tuple` specifying how to split the domain in each direction. In this case 4 processes are necessary. 
 
 ```julia
-airfoil_mesh_file = joinpath(@__DIR__,"..", "..", "models", "DU89_2D_A1_M.msh")
-meshp= MeshParameters(rank_partition,D,airfoil_mesh_file)
+airfoil_mesh_file = pkgdir(SegregatedVMSSolver, "models", "DU89_2D_A1_M.msh")
+meshp = MeshParameters(rank_partition, D, airfoil_mesh_file)
 ```
-In this example the mesh is created from a `.msh` file created using `Gmsh`.
+In this example the mesh is read from a `.msh` file created with `Gmsh`, one of the meshes in the folder `models` of the package. With a Gmsh mesh, only the number of parts of `rank_partition` counts: the mesh is split into `prod(rank_partition)` parts by METIS.
 
 
 ### ExportParameters
@@ -172,9 +190,9 @@ exportp = ExportParameters()
 ```
 It is using the default values.
 
-The user can choose to export the initial conditions and/or the mesh. It is useful in preliminary stage of simulation design.
+The user can choose to export the initial conditions and/or the mesh. It is useful in the preliminary stage of a simulation design.
 ```julia
-exportp = ExportParameters(printinitial=true,printmodel=true)
+exportp = ExportParameters(printinitial=true, printmodel=true)
 ```
 #### Surface export
 The package can export the velocity `"uh"`, the pressure `"ph"` and the wall friction `"friction"` at every time step on the faces of given tags of the mesh (the physical groups of a Gmsh mesh), for example the airfoil wall, and the force of the fluid on these faces, `"force"`. `name_tags` lists the tags and `fieldexport` the fields of each tag:
@@ -206,7 +224,7 @@ By default (`surface_format=:hdf5`) each tag is written to the folder `<surface_
 | | `uh` | D × N | velocity |
 | | `force_pressure`, `force_viscous` | D | pressure and viscous force (field `"force"`) |
 
-The attributes of `geometry.h5`, `tag`, `dimension`, `order` and `fields`, describe the export; `span` is the extent of the faces along z in 3D (1 in 2D), and with the force, `nu` is the kinematic viscosity. Each step file has the attribute `time`. Read the folder with [`SurfaceData`](@ref SegregatedVMSSolver.ReadAirfoilResults.SurfaceData) (see [Post Processing](@ref)), with `HDF5.jl`, or with any HDF5 tool (for example `h5py`, where the dimensions appear in reverse order).
+The attributes of `geometry.h5`, `tag`, `dimension`, `order` and `fields`, describe the export; `span` is the extent of the faces along z in 3D (1 in 2D), and with the force, `nu` is the kinematic viscosity. Each step file has the attribute `time`. Read the folder with [`SurfaceData`](@ref SegregatedVMSSolver.ReadAirfoilResults.SurfaceData) (see [Post-Processing](Tools/post_proc.md)), with `HDF5.jl`, or with any HDF5 tool (for example `h5py`, where the dimensions appear in reverse order).
 
 The files can be read while the simulation runs. Each one is written under a temporary name, `<file>.tmp`, then renamed: a reader sees only complete files, which do not change afterwards. A run stopped while it writes loses that step only. A single file extended at every step, as in earlier versions, could be read half-written ("File has been truncated"), and a run stopped while writing it could leave the whole history unreadable.
 
@@ -252,12 +270,12 @@ exportp = ExportParameters(vtu_interval=500, vtu_export=["uh", "ph", "uh_avg"])
 
 ### InitialParameters
 ```julia
-intialp = InitialParameters()
+initialp = InitialParameters()
 ```
 
-The user can specify and initial velocity in the whole domain:
+The user can specify an initial velocity in the whole domain:
 ```julia
-intialp = InitialParameters(u0=[0.5,0.1])
+initialp = InitialParameters(u0=[0.5, 0.1])
 ```
 The package allows to re-start a simulation from a previous stored result: a `.csv` file of points with their velocity and, optionally, their pressure. By default, each node of the mesh takes the values of the nearest point of the file. The columns are found by name, case ignored:
 
@@ -270,15 +288,15 @@ The package allows to re-start a simulation from a previous stored result: a `.c
 The third coordinate and the third velocity component can be left out (2D file, w = 0). Rows with missing or non-finite values are dropped. Check in folder `restarts` for examples of files.
 
 ```julia
-airfoil_restart_file = joinpath(@__DIR__,"..", "..", "restarts", "BL_DU89_2D_A1_M.csv")
-intialp = InitialParameters(airfoil_restart_file)
+airfoil_restart_file = pkgdir(SegregatedVMSSolver, "restarts", "BL_DU89_2D_A1_M.csv")
+initialp = InitialParameters(airfoil_restart_file)
 ```
 
 When the file has several fields, for example the velocity `uh` and its time average `uh_avg`, `uh` is used by default. Choose the fields with `restart_velocity` (a name, or the names of the components) and `restart_pressure`:
 
 ```julia
-intialp = InitialParameters(airfoil_restart_file; restart_velocity="uh_avg")   # with ph_avg if in the file
-intialp = InitialParameters(rans_file; restart_velocity=["Ux", "Uy"], restart_pressure="p")
+initialp = InitialParameters(airfoil_restart_file; restart_velocity="uh_avg")   # with ph_avg if in the file
+initialp = InitialParameters(rans_file; restart_velocity=["Ux", "Uy"], restart_pressure="p")
 ```
 
 The log shows the columns used. It is also possible to use a 2D solution to start a 3D simulation: if the z of the file is constant, the points are looked up with (x, y) only, so the solution is the same at every z.
@@ -289,12 +307,12 @@ The log shows the columns used. It is also possible to use a 2D solution to star
 - `:linear`: a weighted least-squares plane through the nearest points (8 in 2D, 12 in 3D), exact for a linear field and clamped to the range of those points. Where the plane would extrapolate, the node takes the nearest point instead. This happens where the points lie nearly on a line and the node is off it, as between the lines of points of a boundary-layer mesh, or where the node is outside its points. The log gives how often each case happened.
 
 ```julia
-intialp = InitialParameters(rans_file; restart_method=:linear)
+initialp = InitialParameters(rans_file; restart_method=:linear)
 ```
 
 The nearest points are found with a KD-tree, which gives the same points as comparing every point of the file, much faster.
 
-The initial file can also be created using the advanced boundary layer initialization.
+The initial file can also be created with the [Boundary Layer Initialization](@ref).
 
 #### Checkpoints
 A restart file is interpolated on the new mesh, so the restarted solution is close to the one it comes from, but not the same. To continue a long simulation exactly, for example across the wall-time limit of a cluster, write checkpoints:
@@ -306,7 +324,7 @@ exportp = ExportParameters(checkpoint_interval=1000, checkpoint_dir="Checkpoint"
 Every `checkpoint_interval` time steps (at the end of steps 999, 1999, ...), each process writes its part of the state to `checkpoint_dir`, which keeps only the latest checkpoint. `checkpoint_interval` must be a multiple of `matrix_freq_update`. To continue the run, start the same case from the checkpoint, with the same mesh, number of processes, `t0` and `dt` (`tF` can be larger):
 
 ```julia
-intialp = InitialParameters(checkpoint="Checkpoint")
+initialp = InitialParameters(checkpoint="Checkpoint")
 ```
 
 The run continues from the step after the checkpoint and gives the same solution, bit for bit, as a run without interruption. [Checkpoint and Restart](@ref) describes what is saved, what must stay the same, how the output files continue, and how to chain jobs on a cluster.

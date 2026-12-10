@@ -1,0 +1,56 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the software paper below and, for the method, the article in the International Journal for Numerical Methods in Fluids listed in the references."
+title: "SegregatedVMSSolver.jl"
+abstract: "Incompressible Navier–Stokes in Julia, with the stabilized finite element method: Streamline-Upwind Petrov–Galerkin (SUPG) and the Variational MultiScale method (VMS)."
+type: software
+authors:
+  - family-names: Brunelli
+    given-names: Carlo
+    orcid: "https://orcid.org/0000-0002-2873-6293"
+    affiliation: "Mechanical Engineering Department, Royal Military Academy, Belgium"
+repository-code: "https://github.com/carlodev/SegregatedVMSSolver.jl"
+url: "https://carlodev.github.io/SegregatedVMSSolver.jl/stable/"
+license: MIT
+keywords:
+  - Julia
+  - computational fluid dynamics
+  - finite element method
+  - variational multiscale method
+  - large eddy simulation
+  - incompressible Navier-Stokes
+preferred-citation:
+  type: article
+  title: "SegregatedVMSSolver.jl: Linearized and Segregated Stabilized Solver for Large Eddy Simulation in Julia"
+  authors:
+    - family-names: Brunelli
+      given-names: Carlo
+      orcid: "https://orcid.org/0000-0002-2873-6293"
+  journal: "Journal of Open Source Software"
+  volume: 10
+  issue: 110
+  start: 7564
+  year: 2025
+  doi: "10.21105/joss.07564"
+references:
+  - type: article
+    title: "A Linearized and Segregated Variational Multiscale Method for Incompressible Flows"
+    authors:
+      - family-names: Brunelli
+        given-names: Carlo
+      - family-names: Avirovic
+        given-names: Matija
+      - family-names: Janssens
+        given-names: Bart
+      - family-names: Hillewaert
+        given-names: Koen
+      - family-names: Marinus
+        given-names: "Benoît G."
+      - family-names: Runacres
+        given-names: Mark
+    journal: "International Journal for Numerical Methods in Fluids"
+    volume: 98
+    issue: 6
+    start: 731
+    end: 750
+    year: 2026
+    doi: "10.1002/fld.70062"

@@ -14,7 +14,7 @@ export pressure_up_to_a_constant
 """
     VirtualBox(ylims::Tuple{Real,Real}, zlims::Tuple{Real,Real} ; σ=0.1, periodic=false)
 
-Utility to create VirtualBox, specifing the ylims of the inlet, the zlims for the virtual plane, and the σ eddy dimension. Refer to the original documentation of the package SynteticEddyMethod for more info, and specifing more advanced settings
+Utility to create VirtualBox, specifying the ylims of the inlet, the zlims for the virtual plane, and the σ eddy dimension. Refer to the documentation of the package SyntheticEddyMethod for more information and more advanced settings.
 
 `periodic = true`: the eddies are periodic in z with period `zmax - zmin`, so the
 inflow is the same at `z = zmin` and `z = zmax`. Use it when the mesh is periodic

@@ -1,81 +1,77 @@
 # Airfoil
 
-![LSB-s7003](../assets/LSB-sd7003.png)
+![Laminar separation bubble on the SD7003 airfoil](../assets/LSB-sd7003.png)
 
-It is one of the most complex and interesting case. The user has to create a proper mesh in [`gmsh`](https://gmsh.info/) setting the following physical boundaries:
+It is one of the most complex and interesting cases. The user has to create a proper mesh in [`gmsh`](https://gmsh.info/) setting the following physical boundaries:
 - `inlet` for the inlet
 - `outlet` for the outlet
 - `airfoil` for the airfoil walls
 - `limits` for the top and bottom boundaries
 
-!!! info ".geo file" 
-    In the folder `models/` is possible to find some `.msh` file created using [`gmsh`](https://gmsh.info/) both for 3D and 2D simulations. 
-    In the folder `models/geo` are available some `.geo` that can be open in [`gmsh`](https://gmsh.info/).
-    Different parameters can be modified: angle of attack, domain dimension, mesh divisions.
+!!! info ".geo files"
+    The folder `models/` has some `.msh` files created with [`gmsh`](https://gmsh.info/), for 2D and 3D simulations.
+    The folder `models/geofile` has `.geo` files that can be opened in [`gmsh`](https://gmsh.info/),
+    where the angle of attack, the size of the domain and the mesh divisions can be changed.
 
-The velocity at the inlet is increased from `0.0` arriving to the target value `u_in` at `t_endramp`. This increase the numeric stability. If `t_endramp` = `t0` the velocity at the inlet will be immediately `u_in`. For numeric stability is better to keep `u_in = [1.0,0.0,0.0]`, then fix the Reynolds and so the viscosity will be automatically computed as: `ν = 1/Reynolds`
+The velocity at the inlet is increased from `0.0` arriving to the target value `u_in` at `t_endramp`. This increases the numerical stability. If `t_endramp` = `t0` the velocity at the inlet will be immediately `u_in`. For numerical stability it is better to keep `u_in = [1.0,0.0,0.0]`, then fix the Reynolds and so the viscosity will be automatically computed as: `ν = 1/Reynolds`
 
 The pressure is set `0.0` at the `outlet` section. The velocity on the `limits` is set equal to the one at `inlet`.
 
-3D LES are heavy and it is possible to experience divergence issues. It is suggested to use one of the two initialization techniques: `Velocity ramping` or `Boundary layer initialization`. For visualize the results, please refer to the section. 
+3D LES are heavy, and they can diverge. It is suggested to use one of the two initialization techniques: the velocity ramp (`t_endramp`, see [TimeParameters](@ref)) or the [Boundary Layer Initialization](@ref). To visualize the results, see [Visualization](../Tools/visualization.md). 
 
 
 ## NACA0012
-A common validation test case is to analyze the NACA0012 airfoil and compare the pressure distribution with experimental results. This is a simple 2D simulation at high Reynolds number ``3e6``. For run this case it is suggested to have `hypre` installed to use a more powerful preconditioner for the resolution. It has been tested on 16 CORES and requires approximately 35 hours.
+A common validation test case is to analyze the NACA0012 airfoil and compare the pressure distribution with experimental results. This is a simple 2D simulation at the high Reynolds number ``3 \times 10^6``. To run it, use `petsc_options_airfoil()`, which needs a PETSc built with `hypre` (see [Airfoil cases](@ref)). It has been tested on 16 cores and takes approximately 35 hours.
 
 
 ### Simulation File
 ```julia
-using PartitionedArrays
 using SegregatedVMSSolver
-using SegregatedVMSSolver.ParametersDef
-using SegregatedVMSSolver.SolverOptions
+using SegregatedVMSSolver.SolverOptions: petsc_options_airfoil
+using PartitionedArrays: with_debug, with_mpi
 ```
 
-Set the physical parameters of the simulation
+The time, the flow and the mesh:
 ```julia
-t0 =0.0
+t0 = 0.0
 dt = 0.00025
 tF = 15.0
 
 Re = 3_000_000
 D = 2
-rank_partition = (16,1,1)
+rank_partition = (16, 1)   # with a Gmsh mesh, only the number of parts counts: 16
 mesh_file = joinpath(@__DIR__, "NACA 0012_2D_A10.msh")
 ```
 
-Setting the parameters of the simulation
+The parameters of the simulation:
 ```julia
 sprob = StabilizedProblem(VMS(1))
-timep = TimeParameters(t0=t0,dt=dt,tF=tF,t_endramp=2.0)
-
+timep = TimeParameters(t0=t0, dt=dt, tF=tF, t_endramp=2.0)
 physicalp = PhysicalParameters(Re=Re)
-solverp = SolverParameters(M=25,Number_Skip_Expansion=1e6, petsc_options = petsc_options_cstm(), matrix_freq_update=1)
-exportp = ExportParameters(printinitial=true,printmodel=true,name_tags=["airfoil"], fieldexport=[["ph","friction","force"]])
+solverp = SolverParameters(M=25, Number_Skip_Expansion=10^6, matrix_freq_update=1,
+                           petsc_options=petsc_options_airfoil())
+exportp = ExportParameters(printinitial=true, printmodel=true,
+                           name_tags=["airfoil"], fieldexport=[["ph", "friction", "force"]])
 
+meshp = MeshParameters(rank_partition, D, mesh_file)
+simparams = SimulationParameters(timep, physicalp, solverp, exportp)
 
-meshp= MeshParameters(rank_partition,D,mesh_file)
-
-simparams = SimulationParameters(timep,physicalp,solverp,exportp)
-
-AirfoilCase = Airfoil(meshp,simparams,sprob)
-
+mcase = Airfoil(meshp, simparams, sprob)
 ```
 
-
-Solve in Sequential - on 1 processor not using MPI, useful for debug.
+To debug, solve in the REPL: `with_debug` runs the 16 parts one after the other, in one process, without MPI. It is much slower than MPI.
 ```julia
- SegregatedVMSSolver.solve(AirfoilCase,with_debug)
+SegregatedVMSSolver.solve(mcase, with_debug)
 ```
 
-Solve in MPI - for HPC computing
+For the actual runs, solve with MPI:
 ```julia
- SegregatedVMSSolver.solve(AirfoilCase,with_mpi)
+SegregatedVMSSolver.solve(mcase, with_mpi)
 ```
 
-Then in bash give the command. Check the MPI section for more details
+Then launch the script from a terminal, on as many processes as parts (see [MPI Run](../mpi.md)):
 ```bash
- mpiexecjl -n 4 julia --project=. run_mysimulation.jl
+mpiexecjl --project=. -n 16 julia run_simulation.jl
 ```
 
 
@@ -104,7 +100,8 @@ yflip!()
 plot!(xlabel="x/c", ylabel="Cp", legend=:top)
 ```
 
-See [Post Processing](@ref) for the other quantities (friction, lift and drag, separation, spectra) and for how the two sides of the airfoil are told apart.
+See [Post-Processing](../Tools/post_proc.md) for the other quantities (friction, lift and drag, separation, spectra) and for how the two sides of the airfoil are told apart.
 
-The pressure distribution results are compared with the experiments reported in [Ladson](@cite)
-![NACA0012_CP](../assets/NACA0012_A10_Cp.png)
+The pressure distribution is compared with the experiments reported in [Ladson](@cite).
+
+![Pressure coefficient on the NACA 0012 at 10° angle of attack, compared with the experiments](../assets/NACA0012_A10_Cp.png)

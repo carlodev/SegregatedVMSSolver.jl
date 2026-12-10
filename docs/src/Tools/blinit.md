@@ -1,17 +1,15 @@
 # Boundary Layer Initialization
-In order to avoid instabilities and help the convergence of the numerical system this tecnique is adopted. It is based on the resolution of the p-poisson, [Bakker2018](@cite).
-The algorithm used to solve the non-linear p-Poisson, equation \eqref{equ:ppoisson} equation resembles the Picard method.
+To avoid instabilities and help the convergence of the first time steps, the velocity near the airfoil can be initialized with a boundary layer. The technique is based on the solution of the p-Poisson equation [Bakker2018](@cite):
 
-``\nabla \cdot (|\nabla u_p|^{p-2} \nabla u_p) = -1 , x\in \Omega ``
-``u_p = 0 , x\in \Omega_D ``
+```math
+\nabla \cdot (|\nabla u_p|^{p-2} \nabla u_p) = -1 \quad \text{in } \Omega, \qquad u_p = 0 \quad \text{on the walls } \Gamma_D
+```
 
-The idea is to compute the wall-normal distance, from the airfoil, for each point of the domain. Then setting a threshold based on the Reynolds number, the velocity in the area close to the airfoil follows a cubic function.
-
-![Velocity initialization](https://carlodev.github.io/SegregatedVMSSolver.jl/dev/Uinit.png)
+The non-linear equation is solved with an algorithm that resembles the Picard method. The idea is to compute the wall-normal distance from the airfoil for each point of the domain. Then, below a threshold based on the Reynolds number, the velocity close to the airfoil follows a cubic function.
 
 
 ## How to use it
-It is possible to initialize the airfoil simulation using the `WallDistance` module. It works only in serial and for 2D meshes but it is possible to initialize a 3D solution from a 2D results.
+It is possible to initialize the airfoil simulation using the `WallDistance` module. It works only in serial and for 2D meshes, but a 2D result can initialize a 3D simulation (see [InitialParameters](@ref)).
 
 ```julia
 using SegregatedVMSSolver
@@ -28,5 +26,4 @@ walltag = ["airfoil"]
 
 df_start = get_initial_conditions(mesh_file, u_in, Re, walltag; D=D, chord=chord)
 ```
-This will create a `Initial_Conditions.vtu` which can be open in ParaView and `BoundaryLayerInit.csv` which can be used to restart the simulation.
-Only the velocity is initilized, not the pressure.
+This creates `Inital_Condition.vtu`, which can be opened in ParaView, and `BoundaryLayerInit.csv`, which can be used as the restart file of the simulation. Only the velocity is initialized, not the pressure.

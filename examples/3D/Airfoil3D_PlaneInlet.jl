@@ -34,10 +34,6 @@ C = 6.0   # the inlet is the plane x = -C
 Hz = 0.2  # span, z from 0 to Hz
 
 
-function petsc_options_cstm()
-      return "-vel_ksp_type gmres -vel_ksp_gmres_restart 500  -vel_ksp_rtol 1.e-8 -vel_pc_type gamg -vel_ksp_converged_reason \
-            -pres_ksp_type cg -pres_pc_type gamg -pres_ksp_rtol 1.e-4 -pres_ksp_converged_reason -ksp_atol 0.0"
-end
 
 
 t0 = 0.0
@@ -67,11 +63,11 @@ TI = 0.01
 Vboxinfo = VirtualBox((-1.0, 1.0), (0.0, Hz); σ=σ)
 turbulencep = TurbulenceParameters(TI, Vboxinfo, physicalp, PlaneInlet(x_inlet=-C))
 
-# The inflow reaches the right-hand sides at the matrix updates only (ROADMAP,
-# Phase 3, item 10): the eddies change the solution every matrix_freq_update
-# steps. matrix_freq_update=1 gives them at every step, at the cost of an
+# The inflow reaches the right-hand sides at the matrix updates only: the
+# eddies change the solution every matrix_freq_update steps. matrix_freq_update=1 gives them at every step, at the cost of an
 # assembly per step.
-solverp = SolverParameters(M=25, Number_Skip_Expansion=1e5, petsc_options=petsc_options_cstm(), matrix_freq_update=5)
+# petsc_options_airfoil() needs a PETSc built with hypre (see the docs, SolverParameters).
+solverp = SolverParameters(M=25, Number_Skip_Expansion=1e5, petsc_options=petsc_options_airfoil(), matrix_freq_update=5)
 # Surface export of the airfoil wall, with the pressure and viscous force on
 # it: the folder Results/airfoil, one file per step (see
 # examples/PostProcessing/AirfoilPostProcessing.jl).
