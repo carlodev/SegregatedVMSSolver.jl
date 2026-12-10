@@ -4,7 +4,8 @@ using Test
 using LinearAlgebra
 using Gridap
 using SegregatedVMSSolver
-using SegregatedVMSSolver.ExportUtility: rotation
+using SegregatedVMSSolver.ExportUtility: rotation, VTKExtensionFilter
+using Logging: with_logger
 
 # The friction tangent must be a unit vector orthogonal to the normal.
 function test_rotation()
@@ -25,6 +26,26 @@ function test_rotation()
     @test rotation(VectorValue(0.0, 0.0, 1.0)) == VectorValue(1.0, 0.0, 0.0)
 end
 
-main() = test_rotation()
+# A module with the name of the package that warns.
+module WriteVTK end
+
+# The filter around writevtk drops WriteVTK's warning on the extension of the
+# part files only: other messages, and the same text from another module, pass.
+function test_vtk_extension_filter()
+    logger = Test.TestLogger()
+    with_logger(VTKExtensionFilter(logger)) do
+        Core.eval(WriteVTK, :(@warn "detected extension '.vtu_1' does not correspond to dataset type.\nAppending '.vtu' to filename."))
+        Core.eval(WriteVTK, :(@warn "another WriteVTK warning"))
+        @warn "detected extension '.x' from another module"
+        @info "an info message"
+    end
+    @test [r.message for r in logger.logs] ==
+          ["another WriteVTK warning", "detected extension '.x' from another module", "an info message"]
+end
+
+function main()
+    test_rotation()
+    test_vtk_extension_filter()
+end
 
 end

@@ -79,8 +79,32 @@ function writesolution(simcase, problem::FEProblem, nsub::Int64, save_path::Stri
    
     writesolution(simcase, tn, fields_names,cell_fields)
 
-    writevtk(Ω, save_path, nsubcells=nsub, cellfields=cell_fields)
+    with_logger(VTKExtensionFilter(current_logger())) do
+        writevtk(Ω, save_path, nsubcells=nsub, cellfields=cell_fields)
+    end
 end
+
+# GridapDistributed writes the piece of each part to `<save_path>_<part>`, and
+# WriteVTK then appends `.vtu`. The solver's names already contain dots
+# (`<case>_<t>_.vtu`), so WriteVTK reads `.vtu_<part>` as a wrong extension and
+# warns once per part and per output, although the files are written
+# correctly. This logger drops that warning and passes on every other message.
+struct VTKExtensionFilter{L<:AbstractLogger} <: AbstractLogger
+    logger::L
+end
+
+Logging.min_enabled_level(f::VTKExtensionFilter) = Logging.min_enabled_level(f.logger)
+Logging.shouldlog(f::VTKExtensionFilter, args...) = Logging.shouldlog(f.logger, args...)
+Logging.catch_exceptions(f::VTKExtensionFilter) = Logging.catch_exceptions(f.logger)
+
+function Logging.handle_message(f::VTKExtensionFilter, level, message, _module, args...; kwargs...)
+    is_vtk_extension_warning(level, message, _module) && return nothing
+    return Logging.handle_message(f.logger, level, message, _module, args...; kwargs...)
+end
+
+is_vtk_extension_warning(level, message, _module) =
+    level == Logging.Warn && nameof(_module) === :WriteVTK &&
+    message isa AbstractString && startswith(message, "detected extension")
 
 function writesolution(simcase, tn::Float64, fields_names, cell_fields::Dict{String,Any})
 end
